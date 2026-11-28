@@ -1,7 +1,8 @@
 // Screen stack. Screens below the top stay in the DOM but hidden, so going
 // back is instant and keeps its scroll/focus state.
 //
-// A screen is { el, onKey(action) -> bool?, onShow?(), onHide?(), destroy?() }.
+// A screen is { el, onKey(action) -> bool?, onShow?(from), onHide?(), destroy?() }, where from
+// is the screen that was on top before it.
 import { setHandler } from './input.js';
 import { exitApp } from './platform/tizen.js';
 import { toast } from './ui/toast.js';
@@ -37,9 +38,9 @@ function hide(screen) {
   if (screen.onHide) screen.onHide();
 }
 
-function reveal(screen) {
+function reveal(screen, from) {
   screen.el.classList.remove('hidden');
-  if (screen.onShow) screen.onShow();
+  if (screen.onShow) screen.onShow(from);
 }
 
 // No fade for the first screen (the splash covers it) or into and out of the player, whose
@@ -64,7 +65,7 @@ function enter(screen, from, color) {
   stack.push(screen);
   root.appendChild(screen.el);
   settle(from, screen, color);
-  reveal(screen);
+  reveal(screen, from);
 }
 
 export function push(screen) {
@@ -99,7 +100,7 @@ export function popToRoot() {
   const from = stack[stack.length - 1];
   while (stack.length > 1) destroy(stack.pop());
   settle(from, stack[0], color);
-  reveal(stack[0]);
+  reveal(stack[0], from);
 }
 
 // At the root (Home, the sign-in screen, or the profile picker after a rejected token)
@@ -118,9 +119,13 @@ export function back() {
   const from = stack.pop();
   destroy(from);
   settle(from, stack[stack.length - 1], color);
-  reveal(stack[stack.length - 1]);
+  reveal(stack[stack.length - 1], from);
 }
 
 export function top() {
   return stack[stack.length - 1];
+}
+
+export function below() {
+  return stack[stack.length - 2];
 }
