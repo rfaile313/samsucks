@@ -18,6 +18,8 @@ import { error, log } from '../util/log.js';
 const ROWS_TOP = 616;
 // Format badges need the full metadata, fetched once focus has settled on a title.
 const BADGES_DELAY = 400;
+// /hubs keeps listing a removed title for about 5 s after the remove succeeds.
+const REMOVED_HIDE_MS = 30000;
 // Only this hub's items can be taken out of it; On Deck has no such action.
 const isContinue = hubId => /continue/i.test(hubId);
 
@@ -158,9 +160,11 @@ export function HomeScreen() {
   // The ambience is shared: a reload landing under another screen must not tint it.
   let visible = true;
   const fulls = new Map();
-  // The last hubs Plex sent, and Continue Watching titles whose removal it hasn't answered yet.
+  // The last hubs Plex sent, and Continue Watching titles kept out of the rows: removals Plex
+  // hasn't answered, and answered ones (`removed`, by time) that /hubs may still list.
   let lastHubs = [];
   const removing = new Set();
+  const removed = new Map();
 
   function setZone(z) {
     zone = z;
@@ -341,8 +345,8 @@ export function HomeScreen() {
     }
   }
 
-  // Out of its row at once, and out of any reload until Plex answers. Focus keeps its slot, on
-  // the title that moves into it; at the end, the one before. A failure puts the title back.
+  // Out of its row at once, and out of any reload while Plex still lists it. Focus keeps its slot,
+  // on the title that moves into it; at the end, the one before. A failure puts the title back.
   function removeContinue(item) {
     const key = item.ratingKey;
     const row = rows[rowIndex];
@@ -353,10 +357,7 @@ export function HomeScreen() {
     setHubs(lastHubs, near && near.ratingKey);
     removeFromContinueWatching(item).then(() => {
       if (!alive) return;
-      removing.delete(key);
-      // Gone for good: a later setHubs from these, before the reload lands, keeps it out.
-      lastHubs = without(lastHubs, new Set([key]));
-      // In the same tick, so any load already on its way is stale and can't put it back.
+      removed.set(key, Date.now());
       load();
     }, e => {
       error('remove from continue watching failed', e);
@@ -366,6 +367,17 @@ export function HomeScreen() {
       setHubs(lastHubs);
       load();
     });
+  }
+
+  // Once Plex stops listing a removed title, or after a while, it may come back, e.g. watched again.
+  function releaseRemoved(hubs) {
+    const cw = hubs.find(hb => isContinue(hb.hubIdentifier));
+    for (const [key, at] of removed) {
+      const listed = !!cw && cw.Metadata.some(m => m.ratingKey === key);
+      if (listed && Date.now() - at < REMOVED_HIDE_MS) continue;
+      removed.delete(key);
+      removing.delete(key);
+    }
   }
 
   async function load() {
@@ -379,9 +391,10 @@ export function HomeScreen() {
     try {
       const [sections, hubs] = await Promise.all([server.sections(), server.hubs()]);
       if (stale()) return;
+      releaseRemoved(hubs);
       topnav.setSections(sections);
       setHubs(hubs);
-      store.set('homeCache', { server: server.id, user, sections, hubs: hubs.map(slimHub) });
+      store.set('homeCache', { server: server.id, user, sections, hubs: without(hubs, removing).map(slimHub) });
     } catch (e) {
       if (stale()) return;
       error('home load failed', e);
