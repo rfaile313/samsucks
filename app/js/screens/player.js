@@ -32,6 +32,8 @@ const SEEK_COMMIT_MS = 900;
 const TIMELINE_MS = 10000;
 // A second dropped connection inside this window counts as a real failure.
 const RECOVER_GAP_MS = 60000;
+// PMS's terminationCode for its "Terminate Sessions Paused for Longer Than" limit.
+const PAUSED_TOO_LONG = 2008;
 const UPNEXT_ART_W = 480;
 const UPNEXT_ART_H = 270;
 const PLAY = 1; // the play/pause button's place in the controls
@@ -188,7 +190,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   let switching = false;
   let openSeq = 0;
   let opening = false;
-  // The connection dropped while paused; Play reopens instead of resuming.
+  // The connection or the server's session is gone: the next play or seek reopens.
   let stale = false;
   let recoveredAt = 0;
   // Focus inside the OSD: the seek bar, or the button row under it.
@@ -332,9 +334,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // --- Timeline ---------------------------------------------------------
 
   function report(state) {
-    if (!item.ratingKey) return;
-    if (DEV && window.__ss && window.__ss.muteTimeline) return;
-    session.server.timeline({
+    if (!item.ratingKey) return Promise.resolve({});
+    if (DEV && window.__ss && window.__ss.muteTimeline) return Promise.resolve({});
+    return session.server.timeline({
       ratingKey: item.ratingKey,
       key: '/library/metadata/' + item.ratingKey,
       state,
@@ -346,7 +348,23 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   function startTimeline() {
     clearInterval(timelineTimer);
-    timelineTimer = setInterval(() => report(paused ? 'paused' : 'playing'), TIMELINE_MS);
+    timelineTimer = setInterval(tick, TIMELINE_MS);
+  }
+
+  async function tick() {
+    const { terminationCode, terminationText } = await report(paused ? 'paused' : 'playing');
+    if (!terminationCode || !alive || !timelineTimer || !paused || stale) return;
+    log('server ended the paused session:', terminationText);
+    stale = true;
+    stopTimeline();
+  }
+
+  // PMS answers 503 for the file of a session it terminated until that session reports stopped.
+  function stopTimeline() {
+    if (!timelineTimer) return Promise.resolve({});
+    clearInterval(timelineTimer);
+    timelineTimer = 0;
+    return report('stopped');
   }
 
   // --- Opening ----------------------------------------------------------
@@ -377,13 +395,19 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     const live = () => alive && seq === openSeq;
     const t0 = Date.now();
     started = false;
-    stale = false;
     carried = null;
     textPending = false;
     clearTimeout(subTimer);
     setText(subs, '');
     errorEl.classList.add('hidden');
     toggleClass(spinner, 'on', true);
+    if (stale) {
+      const ended = await stopTimeline();
+      if (!live()) return;
+      stale = false;
+      // Any other code means someone stopped this stream, so it must not resume by itself.
+      if (ended.terminationCode && ended.terminationCode !== PAUSED_TOO_LONG) throw new Error(ended.terminationText);
+    }
     let url;
     if (mode === 'direct') {
       base = 0;
@@ -554,6 +578,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     if (!alive || ending) return;
     error('playback failed', msg);
     stopCountdown();
+    stopTimeline();
     toggleClass(spinner, 'on', false);
     errorEl.classList.remove('hidden');
     setText(errorEl, 'Playback failed: ' + msg);
@@ -563,16 +588,17 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // same mode. Paused, it waits for Play so nothing reconnects in the background.
   // Other errors still mean the TV can't play the file.
   function recover(msg) {
+    stale = true;
     if (!/CONNECTION|NETWORK|TIMEOUT/.test(msg)) { failed(msg); return; }
     if (Date.now() - recoveredAt < RECOVER_GAP_MS) { showError(msg); return; }
     warn('playback error (' + msg + '), reopening at ' + clock(position));
     if (!paused) { reconnect(); return; }
-    stale = true;
     toggleClass(spinner, 'on', false);
   }
 
   function reconnect() {
     recoveredAt = Date.now();
+    stale = true;
     open(position).catch(e => showError(e.message));
   }
 
@@ -582,9 +608,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     if (!started) return;
     if (seekTarget != null || seekLanding != null) pauseTouched = true;
     if (paused) {
-      if (stale || !player.play()) reconnect();
       setPaused(false);
       showOsd();
+      if (stale || !player.play()) { reconnect(); return; }
     } else {
       player.pause();
       setPaused(true);
@@ -641,6 +667,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     } catch (e) {
       seekLanding = null;
       warn('seek failed, reopening', e.message);
+      stale = true;
       open(target, { stayPaused: paused && pauseTouched }).catch(err => failed(err.message));
     }
   }
@@ -696,10 +723,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     started = false;
     clearTimeout(seekTimer);
     seekTarget = null;
-    clearInterval(timelineTimer);
     player.close();
     position = duration;
-    report('stopped');
+    stopTimeline();
     session.server.scrobble(item.ratingKey).catch(e => warn('scrobble failed', e.message));
     toggleClass(spinner, 'on', true);
     const ep = await lookupNext();
@@ -799,8 +825,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearTimeout(seekTimer);
     seekTarget = null;
     position = duration;
-    report('stopped');
-    clearInterval(timelineTimer);
+    stopTimeline();
     player.close();
     hideOsd();
     if (item.type !== 'episode') { exit(); return; }
@@ -926,9 +951,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   function teardown() {
     if (!alive) return;
     alive = false;
-    if (started && position < duration) report('stopped');
+    stopTimeline();
     [seekTimer, osdTimer, subTimer].forEach(clearTimeout);
-    clearInterval(timelineTimer);
     clearInterval(upnextTimer);
     clearInterval(cueTimer);
     player.destroy();

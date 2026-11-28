@@ -93,8 +93,10 @@ export class Server {
     return (mc.Hub || []).filter(h => h.size > 0 && SUPPORTED_HUB_TYPES[h.type] && h.Metadata);
   }
 
+  // The answer carries terminationCode and terminationText once PMS has ended the session.
   timeline(params) {
-    return request(this.uri + '/:/timeline', { token: this.token, params, timeout: 8000 }).catch(() => {});
+    return request(this.uri + '/:/timeline', { token: this.token, params, timeout: 8000 })
+      .then(json => json.MediaContainer || {}, () => ({}));
   }
 
   scrobble(ratingKey) {
