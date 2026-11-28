@@ -37,7 +37,10 @@ function avplayBackend(container, listener) {
     prepare() {
       return new Promise((resolve, reject) => av.prepareAsync(resolve, e => reject(new Error(String(e && e.name || e)))));
     },
-    play() { av.play(); },
+    // false when AVPlay refused, e.g. after an error.
+    play() {
+      try { av.play(); return true; } catch (e) { warn('play failed:', String(e.name || e)); return false; }
+    },
     pause() { av.pause(); },
     seek(ms) {
       return new Promise((resolve, reject) => av.seekTo(Math.max(0, Math.floor(ms)), resolve, e => reject(new Error(String(e && e.name || e)))));
@@ -106,7 +109,7 @@ function videoBackend(container, listener) {
         v.load();
       });
     },
-    play() { v.play(); },
+    play() { v.play(); return true; },
     pause() { v.pause(); },
     seek(ms) { v.currentTime = ms / 1000; return Promise.resolve(); },
     time() { return v.currentTime * 1000; },

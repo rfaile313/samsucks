@@ -367,8 +367,9 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
     }
     setText(compactSide, season.title + '  ·  ' + kids.length + (kids.length === 1 ? ' episode' : ' episodes'));
     if (!keepKey) {
-      // Land on the first unwatched episode.
-      const next = kids.findIndex(k => !k.viewCount || k.viewOffset);
+      // Land on the episode on deck, else the first unwatched one.
+      const deck = item.onDeck ? kids.findIndex(k => k.ratingKey === item.onDeck.ratingKey) : -1;
+      const next = deck >= 0 ? deck : kids.findIndex(k => !k.viewCount || k.viewOffset);
       episodes.row.focusIndex(next >= 0 ? next : 0);
     }
     renderFocus();
@@ -471,8 +472,16 @@ export function DetailScreen(initial, { autoplay = false } = {}) {
   return {
     el,
     name: 'detail',
-    onShow() {
+    get ratingKey() { return item.ratingKey; },
+    onShow(from) {
       ambience.restore();
+      // Back from the player lands on the show, at whatever episode is now on deck.
+      if (shown && from && from.name === 'player' && item.type === 'episode' && item.grandparentRatingKey) {
+        const under = router.below();
+        if (under && under.name === 'detail' && under.ratingKey === item.grandparentRatingKey) router.back();
+        else router.replace(DetailScreen({ ratingKey: item.grandparentRatingKey, type: 'show', title: item.grandparentTitle }));
+        return;
+      }
       // Back from the player: refresh resume points and watched state.
       if (shown) {
         session.server.invalidate();
