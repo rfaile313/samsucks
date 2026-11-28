@@ -77,7 +77,9 @@ export class Server {
   async metadata(ratingKey) {
     const mc = await this.get('/library/metadata/' + ratingKey, { includeOnDeck: 1, includeExtras: 0, includeMarkers: 1 });
     const item = (mc.Metadata || [])[0];
-    if (item && mc.OnDeck && mc.OnDeck.Metadata) item.onDeck = mc.OnDeck.Metadata[0];
+    // PMS nests OnDeck inside the show, holding one Metadata object rather than a list.
+    const deck = item && item.OnDeck && item.OnDeck.Metadata;
+    if (deck) item.onDeck = Array.isArray(deck) ? deck[0] : deck;
     return item;
   }
 
