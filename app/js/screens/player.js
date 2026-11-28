@@ -30,6 +30,8 @@ const TEXT_SUBS = { srt: 1, subrip: 1, ass: 1, ssa: 1, mov_text: 1, vtt: 1, webv
 const OSD_HIDE_MS = 4000;
 const SEEK_COMMIT_MS = 900;
 const TIMELINE_MS = 10000;
+// A second dropped connection inside this window counts as a real failure.
+const RECOVER_GAP_MS = 60000;
 const UPNEXT_ART_W = 480;
 const UPNEXT_ART_H = 270;
 const PLAY = 1; // the play/pause button's place in the controls
@@ -184,6 +186,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   let skipFor = null;
   let nextLookup = null;
   let switching = false;
+  let openSeq = 0;
+  let opening = false;
+  // The connection dropped while paused; Play reopens instead of resuming.
+  let stale = false;
+  let recoveredAt = 0;
   // Focus inside the OSD: the seek bar, or the button row under it.
   let zone = 'bar';
   let btnIndex = 0;
@@ -229,7 +236,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     },
     onBuffering(on) { toggleClass(spinner, 'on', on); },
     onEnd() { finished(); },
-    onError(msg) { failed(msg); },
+    // An open or a seek in flight reports its own failure.
+    onError(msg) { if (alive && started && !opening && seekLanding == null && !ending) recover(msg); },
     onSubtitle(text, ms) {
       clearTimeout(subTimer);
       setText(subs, cleanSubtitle(text));
@@ -350,14 +358,31 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     return directOk && subsOk ? 'direct' : 'hls';
   }
 
-  async function open(atMs, { stayPaused = false } = {}) {
+  // Only the latest open reports: one it replaced fails as AVPlay closes under it, and AVPlay
+  // can report one failure twice, through onerror and the rejected prepare.
+  async function open(atMs, opts) {
+    const seq = ++openSeq;
+    opening = true;
+    try {
+      await openAt(seq, atMs, opts);
+    } catch (e) {
+      if (alive && seq === openSeq) throw e;
+    } finally {
+      if (seq === openSeq) opening = false;
+    }
+  }
+
+  async function openAt(seq, atMs, { stayPaused = false } = {}) {
     const server = session.server;
+    const live = () => alive && seq === openSeq;
     const t0 = Date.now();
     started = false;
+    stale = false;
     carried = null;
     textPending = false;
     clearTimeout(subTimer);
     setText(subs, '');
+    errorEl.classList.add('hidden');
     toggleClass(spinner, 'on', true);
     let url;
     if (mode === 'direct') {
@@ -372,6 +397,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       for (subtitles of subtitlePlan(subStream, media)) {
         url = server.transcodeUrl(item, { session: playSession, offsetMs: atMs, subtitles });
         mc = await decide();
+        if (!live()) return;
         if (subtitles === 'none' || delivered(mc, subtitles, subStream)) break;
         warn('server refused subtitles=' + subtitles + ':', mc.transcodeDecisionText || mc.generalDecisionText || '');
       }
@@ -382,23 +408,24 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     log('play', mode, item.title, media.container + '/' + media.videoCodec + '/' + (audioStream && audioStream.codec), 'at', clock(atMs));
     player.open(url, { uhd: media.videoResolution === '4k' && supports4K() });
     await player.prepare();
-    if (!alive) return;
+    if (!live()) return;
     if (mode === 'direct') {
       applyTracks();
       if (atMs > 0) await player.seek(atMs);
+      if (!live()) return;
     } else {
       // AVPlay counts from the stream's first frame, which sits up to a keyframe gap before atMs.
       let real = await server.realStartMs(playSession);
-      for (let i = 0; real === null && i < 2 && alive; i++) {
+      for (let i = 0; real === null && i < 2 && live(); i++) {
         await new Promise(r => setTimeout(r, 150));
         real = await server.realStartMs(playSession);
       }
-      if (!alive) return;
+      if (!live()) return;
       if (real != null) base = real;
       else warn('real start unknown, clock may run ahead by a keyframe gap');
     }
     syncSidecar();
-    player.play();
+    if (!player.play()) throw new Error('AVPlay refused to play');
     if (stayPaused) player.pause();
     // AVPlay takes the WebVTT rendition only once playing, and the list can lag behind play().
     textPending = !!carried && carried.subtitles === 'segmented' && !showText();
@@ -511,20 +538,42 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   }
 
   function failed(msg) {
-    if (!alive) return;
+    if (!alive || ending) return;
     if (mode === 'direct' && !triedFallback && media) {
       // The file looked direct-playable but the TV choked: let Plex convert it.
       warn('direct play failed (' + msg + '), falling back to HLS');
       triedFallback = true;
       mode = 'hls';
-      open(position).catch(e => failed(e.message));
+      open(position, { stayPaused: paused }).catch(e => failed(e.message));
       return;
     }
+    showError(msg);
+  }
+
+  function showError(msg) {
+    if (!alive || ending) return;
     error('playback failed', msg);
     stopCountdown();
     toggleClass(spinner, 'on', false);
     errorEl.classList.remove('hidden');
     setText(errorEl, 'Playback failed: ' + msg);
+  }
+
+  // A dropped connection mid-file, typically after a long pause: reopen where it was, in the
+  // same mode. Paused, it waits for Play so nothing reconnects in the background.
+  // Other errors still mean the TV can't play the file.
+  function recover(msg) {
+    if (!/CONNECTION|NETWORK|TIMEOUT/.test(msg)) { failed(msg); return; }
+    if (Date.now() - recoveredAt < RECOVER_GAP_MS) { showError(msg); return; }
+    warn('playback error (' + msg + '), reopening at ' + clock(position));
+    if (!paused) { reconnect(); return; }
+    stale = true;
+    toggleClass(spinner, 'on', false);
+  }
+
+  function reconnect() {
+    recoveredAt = Date.now();
+    open(position).catch(e => showError(e.message));
   }
 
   // --- Controls ---------------------------------------------------------
@@ -533,7 +582,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     if (!started) return;
     if (seekTarget != null || seekLanding != null) pauseTouched = true;
     if (paused) {
-      player.play();
+      if (stale || !player.play()) reconnect();
       setPaused(false);
       showOsd();
     } else {
@@ -577,7 +626,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     showOsd();
     position = target;
     try {
-      if (mode === 'direct') {
+      // A dropped connection may never answer a seek, so that reopens instead.
+      if (mode === 'direct' && !stale) {
         toggleClass(spinner, 'on', true);
         await player.seek(target);
         toggleClass(spinner, 'on', false);
