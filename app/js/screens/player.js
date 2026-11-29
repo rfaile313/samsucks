@@ -79,6 +79,39 @@ function sidecarTwin(part, sub) {
   return candidates.find(s => !!s.hearingImpaired === !!sub.hearingImpaired) || candidates[0] || null;
 }
 
+const subtitlePrefKey = () => 'subtitlePref.' + ((session.user && session.user.uuid) || '');
+
+// Titles too: many files leave the flags unset and only say it there.
+const isSdh = s => !!s.hearingImpaired || /\b(sdh|cc)\b/i.test(s.title || '');
+const isForced = s => !!s.forced || /\b(forced|signs)\b/i.test(s.title || '');
+
+function rememberSubtitle(s) {
+  store.set(subtitlePrefKey(), s
+    ? { language: s.languageCode || '', sdh: isSdh(s), forced: isForced(s), title: s.title || '' }
+    : false);
+}
+
+function selectedSubtitle(part) {
+  return streamsOf(part, 3).find(s => s.selected) || null;
+}
+
+// The profile's last choice in the player, matched to this file's tracks. Plex's own selection
+// stands until there is a choice, and for a file without a match.
+function preferredSubtitle(part, media) {
+  const want = store.get(subtitlePrefKey(), null);
+  if (want === false) return null;
+  const selected = selectedSubtitle(part);
+  if (!want) return selected;
+  const isText = s => isEmbeddedText(s) || isSidecarText(s);
+  const score = s => (isText(s) ? 8 : 0) + (isSdh(s) === want.sdh ? 4 : 0) +
+    (s === selected ? 2 : 0) + ((s.title || '') === want.title ? 1 : 0);
+  return streamsOf(part, 3)
+    .filter(s => (s.languageCode || '') === want.language && isForced(s) === want.forced)
+    // 4K never burns, so an image subtitle would only cost direct play.
+    .filter(s => isText(s) || media.videoResolution !== '4k')
+    .sort((a, b) => score(b) - score(a))[0] || selected;
+}
+
 function subtitleLabel(s) {
   const title = s.displayTitle && s.displayTitle !== 'Unknown' ? s.displayTitle : (s.language || '');
   const kind = (s.codec || '').toUpperCase() + (s.key ? ' · external' : '');
@@ -548,13 +581,18 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       if (!part) throw new Error('No playable media');
       const audios = streamsOf(part, 2);
       audioStream = audios.find(s => s.selected) || audios[0] || null;
-      subStream = streamsOf(part, 3).find(s => s.selected) || null;
+      subStream = preferredSubtitle(part, media);
       renderTitles();
       mode = decideMode();
       if (offset == null) offset = item.viewOffset || 0;
       position = offset;
       renderProgress(position);
       showOsd();
+      // PMS converts the streams stored on the part, so an HLS open must wait for the write.
+      if (subStream !== selectedSubtitle(part)) {
+        await session.server.selectStreams(part.id, { subtitleStreamID: subStream ? subStream.id : 0 });
+        if (!alive) return;
+      }
       await open(offset);
     } catch (e) {
       failed(e.message || String(e));
@@ -754,7 +792,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   async function choose(col, stream) {
     const server = session.server;
     if (col === 0) audioStream = stream;
-    else { subStream = stream; noticed = null; }
+    else { subStream = stream; noticed = null; rememberSubtitle(stream); }
     // PMS converts the streams stored on the part, so a reopen must wait for the write.
     await server.selectStreams(part.id, {
       audioStreamID: audioStream ? audioStream.id : undefined,

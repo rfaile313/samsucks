@@ -81,6 +81,7 @@ export function signOut() {
   store.set('homeCache', undefined);
   store.set('homeUsers', undefined);
   store.removeAll('recentSearches.');
+  store.removeAll('subtitlePref.');
 }
 
 // The saved URI can go stale (DHCP, remote vs. home). Re-resolve it from plex.tv.

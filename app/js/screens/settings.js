@@ -68,7 +68,7 @@ export function SettingsScreen() {
       ],
     },
     {
-      label: 'Playback', icon: icons.play, note: 'Audio and subtitle choices follow your Plex account settings.', rows: [
+      label: 'Playback', icon: icons.play, note: 'Subtitles keep your last choice in the player. Audio follows your Plex account settings.', rows: [
         {
           label: 'Autoplay next episode', sub: 'The next episode starts after a short countdown.',
           value: () => onOff(prefs().autoplayNext), run: () => setPref('autoplayNext', !prefs().autoplayNext),
