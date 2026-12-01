@@ -215,7 +215,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // What the open HLS session carries: { audio, subtitles, sub }, sub only if the server delivers it.
   let carried = null;
   let noticed = null;       // the subtitle selection the not-shown notice went out for
-  let textPending = false;  // AVPlay listed no text track right after play; one retry on the next time update
+  let textPending = false;  // AVPlay refused the subtitle right after play; one retry on the next time update
   let markers = [];
   let creditsMarker = null;
   let skipFor = null;
@@ -261,7 +261,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       if (!started || seekLanding != null) return;
       if (textPending) {
         textPending = false;
-        if (!showText()) subtitleNotice(NOT_AVAILABLE);
+        if (!selectTracks()) {
+          // AVPlay would otherwise show the file's first text track.
+          player.selectText(null);
+          if (isEmbeddedText(subStream)) subtitleNotice(NOT_AVAILABLE);
+        }
       }
       position = base + ms;
       if (seekTarget == null) {
@@ -274,6 +278,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     // An open or a seek in flight reports its own failure.
     onError(msg) { if (alive && started && !opening && seekLanding == null && !ending) recover(msg); },
     onSubtitle(text, ms) {
+      if (textPending) return; // a cue of AVPlay's own pick
       clearTimeout(subTimer);
       setText(subs, cleanSubtitle(text));
       if (ms > 0) subTimer = setTimeout(() => setText(subs, ''), ms);
@@ -467,7 +472,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     await player.prepare();
     if (!live()) return;
     if (mode === 'direct') {
-      applyTracks();
       if (atMs > 0) await player.seek(atMs);
       if (!live()) return;
     } else {
@@ -483,9 +487,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     }
     syncSidecar();
     if (!player.play()) throw new Error('AVPlay refused to play');
+    // AVPlay takes a track only once playing, and an HLS track list can lag behind play().
+    textPending = !selectTracks();
     if (stayPaused) player.pause();
-    // AVPlay takes the WebVTT rendition only once playing, and the list can lag behind play().
-    textPending = !!carried && carried.subtitles === 'segmented' && !showText();
     setPaused(stayPaused);
     started = true;
     position = mode === 'direct' ? atMs : base;
@@ -493,6 +497,12 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     log('playing after ' + (Date.now() - t0) + 'ms (' + mode + ')' + (mode === 'direct' ? '' : ' from ' + base / 1000 + 's, asked ' + atMs / 1000 + 's'));
     report(stayPaused ? 'paused' : 'playing');
     startTimeline();
+  }
+
+  // False when AVPlay refused the subtitle choice.
+  function selectTracks() {
+    if (mode === 'direct') return applyTracks();
+    return carried.subtitles !== 'segmented' || showText();
   }
 
   // Map Plex's chosen streams onto AVPlay's track list (same file order).
@@ -504,11 +514,10 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     }
     if (isEmbeddedText(subStream)) {
       const pos = streamsOf(part, 3).filter(isEmbeddedText).indexOf(subStream);
-      if (pos >= 0 && t.text[pos] != null) player.selectText(t.text[pos]);
-    } else {
-      player.selectText(null);
-      setText(subs, '');
+      return pos >= 0 && t.text[pos] != null && player.selectText(t.text[pos]);
     }
+    setText(subs, '');
+    return player.selectText(null);
   }
 
   // Start/stop drawing an external subtitle file for the current selection.
