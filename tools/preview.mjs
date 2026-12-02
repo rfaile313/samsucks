@@ -134,6 +134,8 @@ function proxy(req, res, rest) {
     res.setHeader('Cache-Control', 'no-store');
     res.statusCode = upRes.statusCode;
     if (upRes.statusCode >= 400) console.warn(upRes.statusCode, req.method, target.pathname);
+    // pipe() would end a broken body cleanly or never; the page must see the break as the TV would.
+    upRes.on('close', () => { if (!upRes.complete) res.destroy(); });
     if (!isText(type)) { upRes.pipe(res); return; }
     const chunks = [];
     upRes.on('data', c => chunks.push(c));
