@@ -107,7 +107,7 @@ function preferredSubtitle(part, media) {
     (s === selected ? 2 : 0) + ((s.title || '') === want.title ? 1 : 0);
   return streamsOf(part, 3)
     .filter(s => (s.languageCode || '') === want.language && isForced(s) === want.forced)
-    // 4K never burns, so an image subtitle would only cost direct play.
+    // 4K never burns, so an image subtitle would show nothing.
     .filter(s => isText(s) || media.videoResolution !== '4k')
     .sort((a, b) => score(b) - score(a))[0] || selected;
 }
@@ -410,8 +410,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   function decideMode() {
     const directOk = DIRECT.container[media.container] && DIRECT.video[media.videoCodec] &&
       (!audioStream || DIRECT.audio[audioStream.codec]);
-    const subsOk = !subStream || isEmbeddedText(subStream) || isSidecarText(subStream);
-    return directOk && subsOk ? 'direct' : 'hls';
+    // A subtitle needs HLS only to be burned in.
+    const burns = subtitlePlan(subStream, media)[0] === 'burn';
+    return directOk && !burns ? 'direct' : 'hls';
   }
 
   // Only the latest open reports: one it replaced fails as AVPlay closes under it, and AVPlay
@@ -465,8 +466,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       }
       if (mc.generalDecisionCode && mc.generalDecisionCode >= 2000) throw new Error(mc.generalDecisionText || 'Server refused to convert this file');
       carried = { audio: audioStream, subtitles, sub: subtitles === 'none' ? null : subStream };
-      noticeIfDropped();
     }
+    noticeIfDropped();
     log('play', mode, item.title, media.container + '/' + media.videoCodec + '/' + (audioStream && audioStream.codec), 'at', clock(atMs));
     player.open(url, { uhd: media.videoResolution === '4k' && supports4K() });
     await player.prepare();
@@ -569,10 +570,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     toast(text);
   }
 
-  // The selected subtitle is neither in the HLS session nor drawn by the app.
+  // The selected subtitle is shown neither by AVPlay, the HLS session nor the app.
   function noticeIfDropped() {
-    if (!subStream || isSidecarText(subStream) || carried.sub) return;
-    subtitleNotice(media.videoResolution === '4k' ? NOT_4K : NOT_AVAILABLE);
+    if (!subStream || isSidecarText(subStream)) return;
+    const shown = mode === 'direct' ? isEmbeddedText(subStream) : !!carried.sub;
+    if (!shown) subtitleNotice(media.videoResolution === '4k' ? NOT_4K : NOT_AVAILABLE);
   }
 
   async function start() {
@@ -815,6 +817,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     if (wanted === 'direct' && mode === 'direct') {
       applyTracks();
       syncSidecar();
+      noticeIfDropped();
     } else if (mode === 'hls' && wanted === 'hls' && sameSession) {
       syncSidecar();
       noticeIfDropped();
