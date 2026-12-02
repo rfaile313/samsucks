@@ -36,8 +36,9 @@ by rfaile313.
   **Cast**, **Extras** (trailers and featurettes) and **More like this**.
 - **Playback.** Back and forward 10 seconds, audio and subtitle tracks (including external
   subtitle files), and Skip intro. Subtitles keep your last choice across titles, per
-  profile. At the end of an episode, an **up-next card** counts down to the next one. Watch
-  progress syncs back to Plex.
+  profile. Kinescope draws Blu-ray image subtitles (PGS) on 4K titles itself, so the video
+  is never re-encoded for them. At the end of an episode, an **up-next card** counts down
+  to the next one. Watch progress syncs back to Plex.
 - **Hold OK** on any title for its menu: play it, mark it watched or unwatched, or
   **remove it from Continue Watching**.
 - **Search.** Results appear as you type, on the on-screen keyboard or the TV's own.

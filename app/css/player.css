@@ -76,6 +76,8 @@
   text-shadow: 0 2px 6px #000, 0 0 3px #000, 0 0 3px #000;
 }
 .osd-on .subs { bottom: 380px; }
+/* Image subtitles stay where the disc put them; the scrim covers them while the controls are open. */
+.image-subs { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; }
 /* Subtitles move left of the up-next card (x 1304-1824) instead of running under it. */
 .upnext-on .subs { left: 96px; right: 680px; }
 
