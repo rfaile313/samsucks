@@ -141,6 +141,22 @@ export class Server {
     }));
   }
 
+  // The selected subtitle stream alone as Matroska, beside direct play or HLS. PMS wants a decision
+  // for the same query first and a session id of its own. hasMDE=1 keeps audio the TV can't decode
+  // from failing that decision; replace=true because the generic profile has an http target already.
+  subtitleUrl(item, { session, offsetMs = 0 }) {
+    return withQuery(this.uri + '/subtitles/:/transcode/universal/start', Object.assign({}, identity(), {
+      path: '/library/metadata/' + item.ratingKey,
+      mediaIndex: 0, partIndex: 0,
+      protocol: 'http', directPlay: 1, hasMDE: 1,
+      subtitles: 'sidecar', copyts: 1,
+      offset: Math.floor(offsetMs / 1000),
+      session, 'X-Plex-Session-Identifier': session,
+      'X-Plex-Client-Profile-Extra': 'add-transcode-target(type=subtitleProfile&context=streaming&protocol=http&container=mkv&subtitleCodec=pgs&replace=true)',
+      'X-Plex-Token': this.token,
+    }));
+  }
+
   // Selected audio/subtitle streams are stored per part on the server.
   selectStreams(partId, { audioStreamID, subtitleStreamID }) {
     return this.put('/library/parts/' + partId, { audioStreamID, subtitleStreamID, allParts: 1 }).catch(() => {});
@@ -157,6 +173,12 @@ export class Server {
 
   stopTranscode(session) {
     return request(this.uri + '/video/:/transcode/universal/stop', {
+      token: this.token, params: { session }, timeout: 5000,
+    }).catch(() => {});
+  }
+
+  pingTranscode(session) {
+    return request(this.uri + '/video/:/transcode/universal/ping', {
       token: this.token, params: { session }, timeout: 5000,
     }).catch(() => {});
   }
