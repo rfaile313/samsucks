@@ -72,9 +72,15 @@ export function createImageSubs(canvas, { time, onFail }) {
       const abort = new AbortController();
       sessionId = id;
       ctrl = abort;
+      // A stop sent while this attempt's request was in flight can reach PMS before the session exists.
+      const gone = () => {
+        if (live()) return false;
+        server.stopTranscode(id);
+        return true;
+      };
       try {
         const mc = (await request(url.replace('/subtitles/:/transcode/universal/start', '/video/:/transcode/universal/decision'))).MediaContainer || {};
-        if (!live()) return;
+        if (gone()) return;
         if (!offered(mc, stream)) {
           warn('image subtitles: server refused the stream:', mc.generalDecisionText || '');
           endSession();
@@ -82,7 +88,7 @@ export function createImageSubs(canvas, { time, onFail }) {
           return;
         }
         const res = await fetch(url, { signal: abort.signal });
-        if (!live()) return;
+        if (gone()) return;
         if (!res.ok) throw new Error('HTTP ' + res.status);
         pingTimer = setInterval(() => server.pingTranscode(id), PING_MS);
         const reader = res.body.getReader();
@@ -90,7 +96,11 @@ export function createImageSubs(canvas, { time, onFail }) {
         for (;;) {
           const { done, value } = await reader.read();
           if (!live()) return;
-          if (done) break;
+          if (done) {
+            // PMS can end a broken session's body cleanly, mid-element.
+            if (demuxer.rest || demuxer.skip) throw new Error('stream cut short');
+            break;
+          }
           for (const block of demuxer.push(value)) {
             for (const e of decoder.entries(block)) {
               if (e.time <= last) continue;
@@ -105,7 +115,7 @@ export function createImageSubs(canvas, { time, onFail }) {
         log('image subtitles: complete,', track.length + ' sets, ' + (bytes / 1048576).toFixed(1) + ' MB in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
         return;
       } catch (e) {
-        if (!live()) return;
+        if (gone()) return;
         endSession();
         if (++fails >= TRIES) {
           warn('image subtitles: giving up after', fails, 'failures:', e.message);

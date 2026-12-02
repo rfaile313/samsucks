@@ -108,7 +108,7 @@ export function picture(track, i) {
   const objects = [];
   for (const o of pcs.objects) {
     const def = defs.get(o.id);
-    if (!def) continue;
+    if (!def || !def.width || !def.height) continue;
     const pixels = decode(join(def.parts), def.width, def.height, palette);
     objects.push({ x: o.x, y: o.y, width: def.width, height: def.height, crop: o.crop, pixels });
   }

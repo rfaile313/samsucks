@@ -8,6 +8,8 @@ const TIMESTAMP = 0xE7;
 const SIMPLE_BLOCK = 0xA3;
 const BLOCK_GROUP = 0xA0;
 const BLOCK = 0xA1;
+// Far above any subtitle block. A corrupt size this big would otherwise hold the rest of the stream.
+const MAX_ELEMENT = 1 << 20;
 
 // The EBML variable-length integer at p, or null if it runs past end. An id keeps its length
 // marker; a size drops it, and all ones means unknown.
@@ -59,7 +61,7 @@ export class Demuxer {
       const body = p + id.length + size.length;
       if (id.value === SEGMENT || id.value === CLUSTER || size.unknown) {
         p = body;
-      } else if (id.value !== TIMESTAMP && id.value !== SIMPLE_BLOCK && id.value !== BLOCK_GROUP) {
+      } else if ((id.value !== TIMESTAMP && id.value !== SIMPLE_BLOCK && id.value !== BLOCK_GROUP) || size.value > MAX_ELEMENT) {
         this.skip = size.value;
         p = body;
       } else if (end - body >= size.value) {

@@ -826,7 +826,13 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   async function choose(col, stream) {
     const server = session.server;
     if (col === 0) audioStream = stream;
-    else { subStream = stream; noticed = null; rememberSubtitle(stream); }
+    else {
+      // A retrying download would read the new stored selection and report its own stream refused.
+      if (stream !== subStream) images.stop();
+      subStream = stream;
+      noticed = null;
+      rememberSubtitle(stream);
+    }
     // PMS converts the streams stored on the part, so a reopen must wait for the write.
     await server.selectStreams(part.id, {
       audioStreamID: audioStream ? audioStream.id : undefined,
