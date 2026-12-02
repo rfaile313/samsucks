@@ -13,6 +13,7 @@ import * as router from '../router.js';
 import { log, warn, error } from '../util/log.js';
 import { request } from '../plex/client.js';
 import { parseSubtitles, CueTrack } from '../player/subtitles.js';
+import { createImageSubs } from '../player/imagesubs.js';
 import { load as loadImage } from '../ui/images.js';
 import * as store from '../util/store.js';
 import { Menu } from '../ui/menu.js';
@@ -53,10 +54,15 @@ function isSidecarText(sub) {
   return !!sub && !!sub.key && !!TEXT_SUBS[sub.codec];
 }
 
+// Embedded PGS at 4K: the app draws it from a stream of its own, so the video plays untouched.
+function isDrawnImage(sub, media) {
+  return !!sub && sub.index != null && !sub.key && sub.codec === 'pgs' && media.videoResolution === '4k';
+}
+
 // The subtitle deliveries an HLS open tries in order; the first the server accepts wins.
 // Burning in re-encodes the video, which runs below realtime at 4K, so 4K never burns.
 function subtitlePlan(sub, media) {
-  if (!sub || isSidecarText(sub)) return ['none'];
+  if (!sub || isSidecarText(sub) || isDrawnImage(sub, media)) return ['none'];
   const burn = media.videoResolution === '4k' ? [] : ['burn'];
   return (isEmbeddedText(sub) ? ['segmented'] : []).concat(burn, 'none');
 }
@@ -107,8 +113,8 @@ function preferredSubtitle(part, media) {
     (s === selected ? 2 : 0) + ((s.title || '') === want.title ? 1 : 0);
   return streamsOf(part, 3)
     .filter(s => (s.languageCode || '') === want.language && isForced(s) === want.forced)
-    // 4K never burns, so an image subtitle would show nothing.
-    .filter(s => isText(s) || media.videoResolution !== '4k')
+    // 4K never burns, so an image subtitle the app doesn't draw would show nothing.
+    .filter(s => isText(s) || isDrawnImage(s, media) || media.videoResolution !== '4k')
     .sort((a, b) => score(b) - score(a))[0] || selected;
 }
 
@@ -149,6 +155,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   const el = h('div', 'screen player');
   const stage = h('div', 'player-stage', el);
   const subs = h('div', 'subs', el);
+  const imageCanvas = h('canvas', 'image-subs', el);
   const spinner = h('div', 'spinner', el);
   const pauseBig = h('div', 'pause-big', el);
   pauseBig.innerHTML = icons.pause;
@@ -283,6 +290,12 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       setText(subs, cleanSubtitle(text));
       if (ms > 0) subTimer = setTimeout(() => setText(subs, ''), ms);
     },
+  });
+
+  // AVPlay reports stale time until a seek lands.
+  const images = createImageSubs(imageCanvas, {
+    time: () => started && seekLanding == null ? base + player.time() : null,
+    onFail: () => subtitleNotice(NOT_AVAILABLE),
   });
 
   // --- OSD --------------------------------------------------------------
@@ -468,6 +481,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       carried = { audio: audioStream, subtitles, sub: subtitles === 'none' ? null : subStream };
     }
     noticeIfDropped();
+    syncImages(atMs);
     log('play', mode, item.title, media.container + '/' + media.videoCodec + '/' + (audioStream && audioStream.codec), 'at', clock(atMs));
     player.open(url, { uhd: media.videoResolution === '4k' && supports4K() });
     await player.prepare();
@@ -548,6 +562,12 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     }, 120);
   }
 
+  // Starts beside playback, never in front of it; a position already held costs nothing.
+  function syncImages(atMs) {
+    if (isDrawnImage(subStream, media)) images.show(item, subStream, atMs);
+    else images.stop();
+  }
+
   // Over HLS only: direct play shows the embedded track itself.
   function preferTwin() {
     const twin = isEmbeddedText(subStream) && sidecarTwin(part, subStream);
@@ -572,7 +592,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   // The selected subtitle is shown neither by AVPlay, the HLS session nor the app.
   function noticeIfDropped() {
-    if (!subStream || isSidecarText(subStream)) return;
+    if (!subStream || isSidecarText(subStream) || isDrawnImage(subStream, media)) return;
     const shown = mode === 'direct' ? isEmbeddedText(subStream) : !!carried.sub;
     if (!shown) subtitleNotice(media.videoResolution === '4k' ? NOT_4K : NOT_AVAILABLE);
   }
@@ -628,6 +648,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     error('playback failed', msg);
     stopCountdown();
     stopTimeline();
+    images.stop();
     toggleClass(spinner, 'on', false);
     errorEl.classList.remove('hidden');
     setText(errorEl, 'Playback failed: ' + msg);
@@ -704,6 +725,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       // A dropped connection may never answer a seek, so that reopens instead.
       if (mode === 'direct' && !stale) {
         toggleClass(spinner, 'on', true);
+        syncImages(target);
         await player.seek(target);
         toggleClass(spinner, 'on', false);
         seekLanding = null;
@@ -773,6 +795,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     clearTimeout(seekTimer);
     seekTarget = null;
     player.close();
+    images.stop();
     position = duration;
     stopTimeline();
     session.server.scrobble(item.ratingKey).catch(e => warn('scrobble failed', e.message));
@@ -817,9 +840,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     if (wanted === 'direct' && mode === 'direct') {
       applyTracks();
       syncSidecar();
+      syncImages(position);
       noticeIfDropped();
     } else if (mode === 'hls' && wanted === 'hls' && sameSession) {
       syncSidecar();
+      syncImages(position);
       noticeIfDropped();
     } else {
       mode = wanted;
@@ -877,6 +902,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     position = duration;
     stopTimeline();
     player.close();
+    images.stop();
     hideOsd();
     if (item.type !== 'episode') { exit(); return; }
     // The credits card stays as it is, countdown and focus included; only Watch credits no longer applies.
@@ -1005,6 +1031,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     [seekTimer, osdTimer, subTimer].forEach(clearTimeout);
     clearInterval(upnextTimer);
     clearInterval(cueTimer);
+    images.stop();
     player.destroy();
     if (mode === 'hls') session.server.stopTranscode(playSession);
     document.documentElement.classList.remove('playing');
