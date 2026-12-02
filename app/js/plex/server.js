@@ -177,9 +177,10 @@ export class Server {
     }).catch(() => {});
   }
 
+  // Rejects with a 404 once PMS has ended the session.
   pingTranscode(session) {
     return request(this.uri + '/video/:/transcode/universal/ping', {
-      token: this.token, params: { session }, timeout: 5000,
-    }).catch(() => {});
+      token: this.token, params: { session }, timeout: 5000, raw: true,
+    });
   }
 }

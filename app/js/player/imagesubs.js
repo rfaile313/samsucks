@@ -31,6 +31,7 @@ export function createImageSubs(canvas, { time, onFail }) {
   let track = [];        // entries in time order, from the download's start to the last read
   let from = 0;
   let complete = false;
+  let failed = false;    // refused, or gave up after repeated breaks
   let bytes = 0;
   let seq = 0;
   let sessionId = null;  // the server session while the download runs
@@ -41,14 +42,17 @@ export function createImageSubs(canvas, { time, onFail }) {
   let dirty = [];
   let draws = [];        // ms to decode and draw each picture
 
+  // A seek lands on the keyframe before its target, and PMS starts the stream there too.
   function held(at) {
+    const start = track.length ? Math.min(from, track[0].time) : from;
     const readTo = track.length ? Math.max(from, track[track.length - 1].time) : from;
-    return at >= from && (complete || at <= readTo);
+    return at >= start && (complete || at <= readTo);
   }
 
-  // Draw `sub` from `at` on. A no-op when that position of that stream is held.
+  // Draw `sub` from `at` on. A no-op when that position of that stream is held, unless the
+  // download failed: the player's own reopen after a network drop retries it.
   function show(item, sub, at) {
-    if (stream && String(stream.id) === String(sub.id) && held(at)) return;
+    if (stream && String(stream.id) === String(sub.id) && held(at) && !failed) return;
     stop();
     stream = sub;
     decoder = DECODERS[sub.codec];
@@ -84,13 +88,18 @@ export function createImageSubs(canvas, { time, onFail }) {
         if (!offered(mc, stream)) {
           warn('image subtitles: server refused the stream:', mc.generalDecisionText || '');
           endSession();
+          failed = true;
           onFail();
           return;
         }
         const res = await fetch(url, { signal: abort.signal });
         if (gone()) return;
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        pingTimer = setInterval(() => server.pingTranscode(id), PING_MS);
+        // A suspended app's session is reaped while the read hangs; the abort makes it resume.
+        let missed = 0;
+        pingTimer = setInterval(() => server.pingTranscode(id).then(() => { missed = 0; }, e => {
+          if (e.status === 404 || ++missed >= 2) abort.abort();
+        }), PING_MS);
         const reader = res.body.getReader();
         const demuxer = new Demuxer();
         for (;;) {
@@ -119,6 +128,7 @@ export function createImageSubs(canvas, { time, onFail }) {
         endSession();
         if (++fails >= TRIES) {
           warn('image subtitles: giving up after', fails, 'failures:', e.message);
+          failed = true;
           onFail();
           return;
         }
@@ -186,6 +196,7 @@ export function createImageSubs(canvas, { time, onFail }) {
     decoder = null;
     track = [];
     complete = false;
+    failed = false;
     bytes = 0;
     shown = null;
     dirty = [];
