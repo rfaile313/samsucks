@@ -36,6 +36,8 @@ document.addEventListener('keydown', e => {
   if (!action) return;
   // Let text inputs (search) handle their own keys except navigation out.
   const tag = document.activeElement && document.activeElement.tagName;
+  // Samsung IME uses 229 during composition and may dispatch keyboard events.
+  if (tag === 'INPUT' && (e.isComposing || e.keyCode === 229 || e.keyCode === 8)) return;
   if (tag === 'INPUT' && action !== 'back' && action !== 'down' && action !== 'up' && action !== 'enter') return;
   e.preventDefault();
   stats.keyAt = performance.now();

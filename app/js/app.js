@@ -1,5 +1,5 @@
 // Boot: restore the session and go straight to Home when we can; otherwise sign in.
-import { DEV, DEV_HOST, DEV_PLEX_URL, VERSION } from './config.js';
+import { DEV, DEV_PLEX_URL, VERSION } from './config.js';
 import * as router from './router.js';
 import { isTizen, registerKeys } from './platform/tizen.js';
 import { session, reconnect, signOut } from './session.js';
@@ -19,17 +19,18 @@ function goLogin() {
 }
 
 async function verify() {
+  const savedServer = session.server;
   // Home already painted from cache; make sure the saved connection still works.
   try {
-    await session.server.get('/identity');
+    await savedServer.get('/identity');
   } catch (e) {
+    if (session.server !== savedServer) return;
     if (e.status === 401) { signOut(); goLogin(); return; }
     warn('saved server unreachable, re-resolving', e.message);
     try {
-      await reconnect();
-      goHome();
+      if (await reconnect()) goHome();
     } catch (err) {
-      if (err.status === 401) { signOut(); goLogin(); }
+      if (err.status === 401 && session.server === savedServer) { signOut(); goLogin(); }
     }
   }
 }
@@ -70,7 +71,7 @@ function start() {
 
 export function boot() {
   if (DEV) window.__ss = { router, session, nav };
-  log('boot', VERSION, navigator.userAgent);
+  log('boot', VERSION, navigator.userAgent, 'AVPlay ' + (window.webapis && window.webapis.avplay ? 'available' : 'unavailable'));
   registerKeys();
   if (!isTizen) {
     fitWindow();
@@ -79,12 +80,6 @@ export function boot() {
   router.init(document.getElementById('app'));
   initHud(() => (router.top() && router.top().name) || '');
   window.addEventListener('samsucks:restart', start);
-  // Dev builds only; release builds don't ship js/dev/.
-  if (DEV && DEV_HOST) import('./dev/remote.js').then(m => m.startDevRemote());
   start();
-  const splash = document.getElementById('splash');
-  setTimeout(() => {
-    splash.classList.add('gone');
-    setTimeout(() => splash.parentNode && splash.parentNode.removeChild(splash), 400);
-  }, 500);
+  window.samsucksReady();
 }

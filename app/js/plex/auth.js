@@ -1,5 +1,5 @@
 // plex.tv sign-in (PIN / plex.tv/link) and server discovery.
-import { request, clientId, PRODUCT, query } from './client.js';
+import { request, withQuery } from './client.js';
 import { log, warn } from '../util/log.js';
 
 const TV = 'https://plex.tv/api/v2';
@@ -14,13 +14,9 @@ export async function checkPin(id) {
   return pin.authToken || null;
 }
 
-// Link that signs this device in from a phone, encoded in the login QR code.
-export function authAppUrl(code) {
-  return 'https://app.plex.tv/auth#?' + query({
-    clientID: clientId,
-    code,
-    'context[device][product]': PRODUCT,
-  });
+// Plex's four-character device codes use the link page for both hand entry and QR.
+export function linkPinUrl(code) {
+  return withQuery('https://plex.tv/link/', { pin: code });
 }
 
 export async function getUser(token) {
@@ -72,7 +68,7 @@ export async function connect(resource) {
       log('connected to', resource.name, 'via', hit.uri, hit.ms + 'ms');
       return hit.uri;
     } catch (e) {
-      warn('connection tier failed', tier.join(', '));
+      warn('Plex connection tier unavailable');
     }
   }
   throw new Error('Could not reach ' + resource.name);

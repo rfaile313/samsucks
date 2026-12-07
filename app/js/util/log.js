@@ -9,7 +9,9 @@ function stringify(args) {
     if (a instanceof Error) return a.stack || a.message;
     if (typeof a === 'object') { try { return JSON.stringify(a); } catch (e) { return String(a); } }
     return String(a);
-  }).join(' ');
+  }).join(' ')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]')
+    .replace(/(x-plex-token|authToken|accessToken|dev_plex_url|token|password)(["']?\s*[:=]\s*["']?)[^\s"',}&]+/gi, '$1$2[redacted]');
 }
 
 function flush() {
@@ -27,9 +29,9 @@ function emit(level, args) {
   if (!timer) timer = setTimeout(flush, 400);
 }
 
-export const log = (...a) => { console.log(...a); emit('log', a); };
-export const warn = (...a) => { console.warn(...a); emit('warn', a); };
-export const error = (...a) => { console.error(...a); emit('error', a); };
+export const log = (...a) => { console.log(stringify(a)); emit('log', a); };
+export const warn = (...a) => { console.warn(stringify(a)); emit('warn', a); };
+export const error = (...a) => { console.error(stringify(a)); emit('error', a); };
 export const perf = (...a) => emit('perf', a);
 
 if (DEV) {

@@ -23,7 +23,7 @@ export function identity() {
     'X-Plex-Version': VERSION,
     'X-Plex-Client-Identifier': clientId,
     'X-Plex-Platform': device.platform,
-    'X-Plex-Platform-Version': '6.5',
+    'X-Plex-Platform-Version': device.version,
     'X-Plex-Device': device.model,
     'X-Plex-Device-Name': device.name,
     'X-Plex-Model': device.model,
@@ -53,19 +53,27 @@ export class HttpError extends Error {
   }
 }
 
-export async function request(url, { method = 'GET', token, params, timeout = 15000, body, raw } = {}) {
-  const headers = Object.assign({ Accept: 'application/json' }, identity());
-  if (token) headers['X-Plex-Token'] = token;
-  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeout) : 0;
+// XHR supplies a native timeout even on Chromium 63, where fetch cannot abort.
+export function request(url, { method = 'GET', token, params, timeout = 15000, body, text = false } = {}) {
   const full = withQuery(url, params);
-  try {
-    const res = await fetch(full, { method, headers, body, signal: ctrl ? ctrl.signal : undefined });
-    if (!res.ok) throw new HttpError(res.status, full);
-    if (raw) return res;
-    const text = await res.text();
-    return text ? JSON.parse(text) : {};
-  } finally {
-    clearTimeout(timer);
-  }
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, full, true);
+    xhr.timeout = timeout;
+    const headers = Object.assign({ Accept: text ? '*/*' : 'application/json' }, identity());
+    if (token) headers['X-Plex-Token'] = token;
+    Object.keys(headers).forEach(key => xhr.setRequestHeader(key, headers[key]));
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new HttpError(xhr.status, url));
+        return;
+      }
+      try { resolve(text ? xhr.responseText : xhr.responseText ? JSON.parse(xhr.responseText) : {}); }
+      catch (e) { reject(new Error('Invalid Plex response')); }
+    };
+    xhr.onerror = () => reject(new Error('Could not reach Plex'));
+    xhr.ontimeout = () => reject(new Error('Plex request timed out'));
+    xhr.onabort = () => reject(new Error('Plex request was cancelled'));
+    xhr.send(body == null ? null : body);
+  });
 }

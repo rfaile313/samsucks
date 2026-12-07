@@ -5,7 +5,7 @@
 import { DEV } from '../config.js';
 import { h, setText, setTransform, toggleClass } from '../util/dom.js';
 import { createPlayer } from '../platform/player.js';
-import { setScreenSaver, supports4K } from '../platform/tizen.js';
+import { isTizen, setScreenSaver, supports4K } from '../platform/tizen.js';
 import { session } from '../session.js';
 import { clock, episodeLabel, uuid } from '../util/format.js';
 import * as icons from '../ui/icons.js';
@@ -14,17 +14,24 @@ import { log, warn, error } from '../util/log.js';
 import { request } from '../plex/client.js';
 import { parseSubtitles, CueTrack } from '../player/subtitles.js';
 
-// What a 2022 Samsung (Tizen 6.5) decodes natively. No DTS on 2018+ models.
-const DIRECT = {
-  container: { mp4: 1, m4v: 1, mov: 1, mkv: 1, webm: 1, ts: 1, mpegts: 1, avi: 1 },
-  video: { h264: 1, hevc: 1, vp9: 1, av1: 1, mpeg4: 1, mpeg2video: 1, vc1: 1 },
-  audio: { aac: 1, ac3: 1, eac3: 1, mp3: 1, mp2: 1, flac: 1, opus: 1, vorbis: 1, pcm: 1 },
-};
+import { playbackMode } from '../player/capabilities.js';
+
 const TEXT_SUBS = { srt: 1, subrip: 1, ass: 1, ssa: 1, mov_text: 1, vtt: 1, webvtt: 1, smi: 1 };
 
 const OSD_HIDE_MS = 4000;
 const SEEK_COMMIT_MS = 900;
 const TIMELINE_MS = 10000;
+const BUFFER_LIMIT_MS = 25000;
+
+function deadline(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    Promise.resolve(promise).then(value => { clearTimeout(timer); resolve(value); }, error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
 
 function streamsOf(part, type) {
   return (part && part.Stream || []).filter(s => s.streamType === type);
@@ -84,7 +91,14 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   let media = null;
   let part = null;
   let mode = 'direct';
-  let triedFallback = false;
+  let generation = 0;
+  let bufferTimer = 0;
+  let terminalError = false;
+  let opening = false;
+  let switchingTracks = false;
+  let transcodeSession = null;
+  const uhd = supports4K();
+  const server = session.server;
   let base = 0;             // HLS restarts at an offset; AVPlay time is relative to it
   let position = offset || 0;
   let duration = initial.duration || 0;
@@ -114,9 +128,17 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       position = base + ms;
       if (seekTarget == null) renderProgress(position);
     },
-    onBuffering(on) { toggleClass(spinner, 'on', on); },
-    onEnd() { finished(); },
-    onError(msg) { failed(msg); },
+    onBuffering(on) {
+      if (!started) return;
+      toggleClass(spinner, 'on', on);
+      if (!on) clearTimeout(bufferTimer);
+      else {
+        clearTimeout(bufferTimer);
+        bufferTimer = setTimeout(() => failed('Playback stopped buffering progress'), BUFFER_LIMIT_MS);
+      }
+    },
+    onEnd() { if (started) finished(); },
+    onError(msg) { failed(msg, generation); },
     onSubtitle(text, ms) {
       clearTimeout(subTimer);
       setText(subs, cleanSubtitle(text));
@@ -170,7 +192,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   function report(state) {
     if (!item.ratingKey) return;
     if (DEV && window.__ss && window.__ss.muteTimeline) return;
-    session.server.timeline({
+    server.timeline({
       ratingKey: item.ratingKey,
       key: '/library/metadata/' + item.ratingKey,
       state,
@@ -188,69 +210,86 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // --- Opening ----------------------------------------------------------
 
   function decideMode() {
-    const directOk = DIRECT.container[media.container] && DIRECT.video[media.videoCodec] &&
-      (!audioStream || DIRECT.audio[audioStream.codec]);
-    const subsOk = !subStream || isEmbeddedText(subStream) || isSidecarText(subStream);
-    return directOk && subsOk ? 'direct' : 'hls';
+    return playbackMode(media, audioStream, !subStream || isEmbeddedText(subStream) || isSidecarText(subStream), {
+      userAgent: navigator.userAgent, isTV: isTizen, uhd,
+    });
   }
 
   async function open(atMs) {
-    const server = session.server;
+    const current = ++generation;
+    const active = () => alive && current === generation;
     const t0 = Date.now();
     started = false;
+    opening = true;
+    terminalError = false;
+    clearInterval(timelineTimer);
+    clearTimeout(bufferTimer);
+    clearTimeout(subTimer);
+    setText(subs, '');
+    player.close();
+    stopTranscode();
+    errorEl.classList.add('hidden');
     toggleClass(spinner, 'on', true);
-    let url;
-    if (mode === 'direct') {
-      base = 0;
-      url = server.url(part.key);
-    } else {
-      base = atMs;
-      // Burn in only what we can't draw ourselves (image subs, embedded text).
-      const burn = subStream && !isSidecarText(subStream);
-      url = server.transcodeUrl(item, {
-        session: playSession, offsetMs: atMs,
-        audioStreamID: audioStream && audioStream.id,
-        subtitleStreamID: burn ? subStream.id : undefined,
-      });
-      // PMS 1.42+ rejects start.m3u8 unless a decision was made for the session first.
-      const decision = await request(url.replace('/start.m3u8', '/decision'));
-      const mc = decision.MediaContainer || {};
-      if (mc.generalDecisionCode && mc.generalDecisionCode >= 2000) throw new Error(mc.generalDecisionText || 'Server refused to convert this file');
+    try {
+      let url;
+      if (mode === 'direct') {
+        base = 0;
+        url = server.url(part.key);
+      } else {
+        base = atMs;
+        const burn = subStream && !isSidecarText(subStream);
+        transcodeSession = uuid();
+        url = server.transcodeUrl(item, {
+          session: transcodeSession, offsetMs: atMs, directStream: mode === 'stream',
+          resolution: uhd ? '3840x2160' : '1920x1080',
+          subtitleStreamID: burn ? subStream.id : undefined,
+        });
+        const decision = await request(url.replace('/start.m3u8', '/decision'));
+        if (!active()) return;
+        const mc = decision.MediaContainer || {};
+        if (mc.generalDecisionCode >= 2000) throw new Error('Plex refused to convert this file');
+      }
+      log('play', mode, media.container + '/' + media.videoCodec, 'at', clock(atMs));
+      player.open(url, { uhd: uhd && media.videoResolution === '4k' });
+      await deadline(player.prepare(), BUFFER_LIMIT_MS, 'Video preparation timed out');
+      if (!active()) return;
+      if (mode === 'direct' && atMs > 0) await deadline(player.seek(atMs), 7000, 'Seek timed out');
+      if (!active()) return;
+      await deadline(player.play(), 7000, 'Playback start timed out');
+      if (!active()) return;
+      // After prepareAsync, AVPlay track queries/selection need PLAYING or PAUSED.
+      if (mode === 'direct' && !applyTracks()) throw new Error('Selected track is unavailable in Direct Play');
+      syncSidecar();
+      paused = false;
+      started = true;
+      opening = false;
+      position = atMs;
+      toggleClass(el, 'paused', false);
+      toggleClass(spinner, 'on', false);
+      log('playing after ' + (Date.now() - t0) + 'ms (' + mode + ')');
+      report('playing');
+      startTimeline();
+    } catch (e) {
+      if (active()) failed(e.message, current);
     }
-    log('play', mode, item.title, media.container + '/' + media.videoCodec + '/' + (audioStream && audioStream.codec), 'at', clock(atMs));
-    player.open(url, { uhd: media.videoResolution === '4k' && supports4K() });
-    await player.prepare();
-    if (!alive) return;
-    if (mode === 'direct') {
-      applyTracks();
-      if (atMs > 0) await player.seek(atMs);
-    }
-    syncSidecar();
-    player.play();
-    paused = false;
-    started = true;
-    position = atMs;
-    toggleClass(el, 'paused', false);
-    toggleClass(spinner, 'on', false);
-    log('playing after ' + (Date.now() - t0) + 'ms (' + mode + ')');
-    report('playing');
-    startTimeline();
   }
 
   // Map Plex's chosen streams onto AVPlay's track list (same file order).
   function applyTracks() {
-    const t = player.tracks();
-    if (audioStream && t.audio.length > 1) {
-      const pos = streamsOf(part, 2).indexOf(audioStream);
-      if (pos >= 0 && t.audio[pos] != null) player.selectAudio(t.audio[pos]);
+    const tracks = player.tracks();
+    const audio = streamsOf(part, 2);
+    if (audioStream && audio.length > 1 && isTizen) {
+      const pos = audio.indexOf(audioStream);
+      if (tracks.audio[pos] == null || !player.selectAudio(tracks.audio[pos])) return false;
     }
     if (isEmbeddedText(subStream)) {
       const pos = streamsOf(part, 3).filter(isEmbeddedText).indexOf(subStream);
-      if (pos >= 0 && t.text[pos] != null) player.selectText(t.text[pos]);
-    } else {
-      player.selectText(null);
-      setText(subs, '');
+      return tracks.text[pos] != null && player.selectText(tracks.text[pos]);
     }
+    player.selectText(null);
+    clearTimeout(subTimer);
+    setText(subs, '');
+    return true;
   }
 
   // Start/stop drawing an external subtitle file for the current selection.
@@ -266,14 +305,18 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     cueFor = subStream;
     const stream = subStream;
     cueTrack = null;
-    fetch(session.server.url(stream.key, { encoding: 'utf-8' }))
-      .then(r => r.text())
+    request(server.uri + stream.key, {
+      token: server.token, params: { encoding: 'utf-8' }, text: true,
+    })
       .then(text => {
         if (cueFor !== stream || !alive) return;
         cueTrack = new CueTrack(parseSubtitles(text, stream.codec));
         log('subtitles loaded', stream.displayTitle, cueTrack.cues.length + ' cues');
       })
-      .catch(e => warn('subtitle fetch failed', e.message));
+      .catch(e => {
+        if (cueFor === stream) cueFor = null;
+        warn('subtitle fetch failed', e.message);
+      });
     clearInterval(cueTimer);
     cueTimer = setInterval(() => {
       if (cueTrack && started) setText(subs, cueTrack.at(base + player.time()));
@@ -282,13 +325,13 @@ export function PlayerScreen(initial, { offset = null } = {}) {
 
   async function start() {
     try {
-      const full = await session.server.metadata(item.ratingKey);
+      const full = await server.metadata(item.ratingKey);
       if (!alive) return;
       item = full;
       duration = item.duration || duration;
       media = (item.Media || [])[0];
       part = media && media.Part && media.Part[0];
-      if (!part) throw new Error('No playable media');
+      if (!part || !part.key) throw new Error('No playable media');
       const audios = streamsOf(part, 2);
       audioStream = audios.find(s => s.selected) || audios[0] || null;
       subStream = streamsOf(part, 3).find(s => s.selected) || null;
@@ -304,20 +347,35 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     }
   }
 
-  function failed(msg) {
-    if (!alive) return;
-    if (mode === 'direct' && !triedFallback && media) {
-      // The file looked direct-playable but the TV choked: let Plex convert it.
-      warn('direct play failed (' + msg + '), falling back to HLS');
-      triedFallback = true;
-      mode = 'hls';
-      open(position).catch(e => failed(e.message));
+  function stopTranscode() {
+    if (!transcodeSession) return;
+    server.stopTranscode(transcodeSession);
+    transcodeSession = null;
+  }
+
+  function failed(msg, current = generation) {
+    if (!alive || current !== generation || terminalError) return;
+    if (started) report('stopped');
+    started = false;
+    opening = false;
+    clearInterval(timelineTimer);
+    clearTimeout(bufferTimer);
+    if (media && part && mode !== 'transcode') {
+      // Retry once with a remux where possible, then force H.264/AAC conversion.
+      const remux = mode === 'direct' && !isEmbeddedText(subStream) &&
+        (media.videoCodec === 'h264' || media.videoCodec === 'hevc');
+      mode = remux ? 'stream' : 'transcode';
+      warn('Playback retry using ' + mode);
+      open(position);
       return;
     }
+    terminalError = true;
+    player.close();
+    stopTranscode();
     error('playback failed', msg);
     toggleClass(spinner, 'on', false);
     errorEl.classList.remove('hidden');
-    setText(errorEl, 'Playback failed: ' + msg);
+    setText(errorEl, 'Playback failed: ' + msg + '. Press Back to return.');
   }
 
   // --- Controls ---------------------------------------------------------
@@ -325,11 +383,11 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   function togglePause() {
     if (!started) return;
     if (paused) {
-      player.play();
+      Promise.resolve().then(() => player.play()).catch(() => failed('Could not resume playback'));
       paused = false;
       showOsd();
     } else {
-      player.pause();
+      try { player.pause(); } catch (e) { failed('Could not pause playback'); return; }
       paused = true;
       showOsd(true);
     }
@@ -354,6 +412,8 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   }
 
   async function commitSeek() {
+    if (!started) return;
+    const current = generation;
     clearTimeout(seekTimer);
     if (seekTarget == null) return;
     const target = seekTarget;
@@ -364,15 +424,17 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     try {
       if (mode === 'direct') {
         toggleClass(spinner, 'on', true);
-        await player.seek(target);
+        await deadline(player.seek(target), 7000, 'Seek timed out');
+        if (!alive || current !== generation) return;
         toggleClass(spinner, 'on', false);
         if (paused) togglePause();
       } else {
         await open(target);
       }
     } catch (e) {
+      if (!alive || current !== generation) return;
       warn('seek failed, reopening', e.message);
-      open(target).catch(err => failed(err.message));
+      open(target);
     }
   }
 
@@ -381,8 +443,10 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   let panelCol = 0;
   let panelIndex = [0, 0];
   let panelLists = [[], []];
+  let panelStatus = '';
 
-  function openPanel() {
+  function openPanel(message = '') {
+    panelStatus = message;
     const audios = streamsOf(part, 2);
     const texts = streamsOf(part, 3);
     panelLists = [
@@ -410,27 +474,46 @@ export function PlayerScreen(initial, { offset = null } = {}) {
         toggleClass(row, 'focus', c === panelCol && i === panelIndex[c]);
       });
     });
+    if (panelStatus) setText(h('p', 'tracks-status', panel), panelStatus);
   }
 
   async function choose(col, opt) {
-    const server = session.server;
+    if (switchingTracks) return;
+    switchingTracks = true;
+    const current = generation;
+    const oldAudio = audioStream;
+    const oldSub = subStream;
     if (col === 0) audioStream = opt.stream;
     else subStream = opt.stream;
-    server.selectStreams(part.id, {
-      audioStreamID: audioStream ? audioStream.id : undefined,
-      subtitleStreamID: subStream ? subStream.id : 0,
-    });
     panel.classList.add('hidden');
+    try {
+      await server.selectStreams(part.id, {
+        audioStreamID: audioStream ? audioStream.id : undefined,
+        subtitleStreamID: subStream ? subStream.id : 0,
+      });
+    } catch (e) {
+      if (!alive || current !== generation) { switchingTracks = false; return; }
+      warn('Plex could not save the track selection');
+      if (mode !== 'direct' || decideMode() !== 'direct') {
+        audioStream = oldAudio;
+        subStream = oldSub;
+        switchingTracks = false;
+        openPanel('Could not switch tracks. Press OK to retry.');
+        return;
+      }
+    }
+    switchingTracks = false;
+    if (!alive || current !== generation) return;
     const wanted = decideMode();
     if (wanted === 'direct' && mode === 'direct') {
-      applyTracks();
-      syncSidecar();
-    } else if (mode === 'hls' && wanted === 'hls' && col === 1 && isSidecarText(subStream)) {
+      if (applyTracks()) syncSidecar();
+      else failed('Selected track is unavailable in Direct Play');
+    } else if (mode !== 'direct' && wanted === mode && col === 1 &&
+        isSidecarText(subStream) && (!oldSub || isSidecarText(oldSub))) {
       syncSidecar();
     } else {
       mode = wanted;
-      triedFallback = false;
-      await open(position).catch(e => failed(e.message));
+      await open(position);
     }
   }
 
@@ -451,7 +534,6 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   // --- Ending -----------------------------------------------------------
 
   async function nextEpisode() {
-    const server = session.server;
     const eps = await server.children(item.parentRatingKey);
     const i = eps.findIndex(e => e.ratingKey === item.ratingKey);
     if (i >= 0 && i < eps.length - 1) return eps[i + 1];
@@ -465,7 +547,10 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     position = duration;
     report('stopped');
     clearInterval(timelineTimer);
+    clearTimeout(bufferTimer);
+    started = false;
     player.close();
+    stopTranscode();
     if (item.type !== 'episode') { exit(); return; }
     try { nextItem = await nextEpisode(); } catch (e) { nextItem = null; }
     if (!alive) return;
@@ -499,12 +584,12 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     if (!alive) return;
     alive = false;
     if (started && position < duration) report('stopped');
-    [seekTimer, osdTimer, subTimer].forEach(clearTimeout);
+    [seekTimer, osdTimer, subTimer, bufferTimer].forEach(clearTimeout);
     clearInterval(timelineTimer);
     clearInterval(upnextTimer);
     clearInterval(cueTimer);
     player.destroy();
-    if (mode === 'hls') session.server.stopTranscode(playSession);
+    stopTranscode();
     document.documentElement.classList.remove('playing');
     setScreenSaver(true);
     document.removeEventListener('visibilitychange', onVisibility);
@@ -527,7 +612,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       setScreenSaver(false);
       document.addEventListener('visibilitychange', onVisibility);
       renderTitles();
-      if (!started) start();
+      if (!started && !opening && !terminalError) start();
     },
     onKey(action) {
       if (!upnext.classList.contains('hidden')) {
@@ -535,6 +620,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
         if (action === 'back' || action === 'stop') { exit(); return true; }
         return true;
       }
+      if (terminalError && (action === 'back' || action === 'stop')) { exit(); return true; }
       if (!panel.classList.contains('hidden')) return panelKey(action);
       switch (action) {
         case 'enter':
@@ -548,7 +634,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
         case 'left': case 'rw': seekBy(-1); return true;
         case 'right': case 'ff': seekBy(1); return true;
         case 'up': case 'info': showOsd(); return true;
-        case 'down': if (part) openPanel(); return true;
+        case 'down': if (started && part && !switchingTracks) openPanel(); return true;
         case 'stop': exit(); return true;
         case 'back':
           if (seekTarget != null) { seekTarget = null; toggleClass(el, 'seeking', false); renderProgress(position); showOsd(); return true; }

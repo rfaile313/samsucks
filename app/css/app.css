@@ -441,3 +441,12 @@ html.fast .row-track, html.fast .rows-track, html.fast .grid-track, html.fast .r
   position: absolute; top: 10px; right: 14px; z-index: 100; padding: 4px 12px; border-radius: 8px;
   background: rgba(0, 0, 0, 0.65); color: #9f9; font: 18px monospace; pointer-events: none;
 }
+
+#startup-status { display: none; }
+#splash.startup-failed img { opacity: 0.24; }
+.startup-failed #startup-status {
+  display: block; position: absolute; left: 10%; right: 10%; top: 58%;
+  text-align: center; font: 600 30px/1.4 var(--body);
+}
+
+.tracks-status { position: absolute; left: 42px; right: 42px; bottom: 0; color: var(--coral); }

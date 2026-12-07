@@ -37,51 +37,95 @@ SamSUCKS is a from-scratch Plex client for Samsung's Tizen TVs, built for speed:
 
 ## Install
 
-You need:
-- a Samsung smart TV (tested on a 2022 Q60B; 2020 or newer should work),
-- a Mac or Linux computer on the same network as the TV,
-- a Plex Media Server.
+SamSUCKS targets Samsung consumer Smart TVs from **2019 onward**. The minimum is
+**Tizen 5.0 / Chromium 63**. Samsung TV models and firmware differ in which codecs
+and sideloading features they support. The original measurements above were made
+on a 2022 Q60B. See [Samsung's TV web engine table](https://developer.samsung.com/smarttv/develop/specifications/web-engine-specifications.html).
 
-**1. Download SamSUCKS**
+Keep your TV and computer on the same local network. You'll also need
+[Node.js 20 or newer](https://nodejs.org/en/download) on the computer to build the widget
+and a Plex account with access to a Plex Media Server.
 
-```sh
-git clone https://github.com/rfaile313/samsucks.git
-cd samsucks
-```
+### Windows 10 and Windows 11
 
-**2. Run setup**
+1. Download and extract the [main branch ZIP](https://github.com/Conspiracy2x/samsucks/archive/refs/heads/main.zip).
+   Open the extracted folder and double-click **install-windows.bat**.
+2. Choose **1. First-Time Setup**. Use the prompts to find Tizen Studio or install
+   it from Samsung. In **Package Manager**, install **Web CLI**, **Samsung TV
+   Extensions**, and **Samsung Certificate Extension**. Choose an SDK folder you
+   can write to. Administrator access is unnecessary for the scripts. If you
+   cannot run the Node.js MSI, use the official Windows ZIP and add its extracted
+   directory to your user PATH.
+3. Pick your TV from the list or enter its IP address. If SDB cannot connect,
+   follow the Developer Mode instructions using the **PC address** displayed by
+   the installer. Restart the TV and run First-Time Setup again.
+4. Select an existing Samsung TV certificate profile or create one using the
+   instructions below. If you just installed Node.js, close and reopen the
+   installer so it sees the updated PATH.
+5. Choose **2. Install SamSUCKS**. The script builds, signs, installs and opens
+   the app. The signed package is available at `build\samsucks.wgt`.
 
-```sh
-./scripts/setup.sh
-```
+Choose **3. Update SamSUCKS** for later builds. Keep the same Samsung author
+certificate and package ID so Tizen can retain your Plex session and settings.
+**4. Uninstall SamSUCKS** may erase that data. **5. Connect to Samsung TV** can
+rediscover TVs and change the saved target. **6. Run Diagnostics** checks the
+selected network route, SDK, TCP ports and SDB connection.
 
-This installs Samsung's command-line tools (about 270 MB), finds your TV on the
-network, and creates a signing certificate. If Developer Mode isn't turned on yet,
-it stops and tells you exactly what to do, including your computer's IP address.
-The steps are also below. Run it again afterwards, and it picks up where it left off.
+Automatic discovery checks the local /24 segment of each eligible IPv4 adapter
+(or the smaller configured subnet). Enter the TV's IP manually on larger networks,
+or if discovery is blocked. Get it from **Settings → Network → Network Status →
+IP Settings** on the TV. To use a custom SDK folder, enter it during setup or run
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -SdkPath "D:\Development Tools\tizen-studio"`.
 
-**3. Install it on the TV**
+### macOS
 
-```sh
-./scripts/deploy.sh
-```
+1. Install Node.js 20 or newer. Install Tizen Studio for your Mac from the
+   [Samsung TV SDK guide](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html)
+   if you need the graphical Certificate Manager. Install **Web CLI**, **Samsung TV
+   Extensions** and **Samsung Certificate Extension**.
+2. In Terminal, change into the extracted repository and run
+   `./scripts/setup.sh`. Set `TIZEN_STUDIO` in `.env` if you installed to a custom
+   location (quote paths with spaces).
+3. Enable Developer Mode and create or select the Samsung TV certificate profile
+   as described below. Run `./scripts/deploy.sh` to install and launch.
 
-SamSUCKS opens on the TV. Go to **[plex.tv/link](https://plex.tv/link)** on your phone
-or computer and type the code it shows, or scan the QR code. That's it.
+### Linux
 
-<details>
-<summary><b>Turning on Developer Mode</b></summary>
+1. Install Node.js 20 or newer, Bash, curl, Perl and the `ip` command. Use an
+   Ubuntu version supported by Tizen Studio for the SDK and Certificate Manager.
+   The [Samsung TV SDK guide](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html)
+   lists the prerequisites and extensions.
+2. In the extracted repository run `./scripts/setup.sh`. This can install the
+   command-line SDK and extensions if missing. Create your Samsung TV certificate
+   in Tizen Studio's graphical Certificate Manager.
+3. Enable Developer Mode, select the signing profile, then run
+   `./scripts/deploy.sh` to install and launch.
 
-1. Press **Home** on the remote and open **Apps**.
-2. On the Apps screen, type **1 2 3 4 5** on the remote.
-   - No number keys? Press the **123** button to bring up the on-screen keypad.
-   - Nothing happened? Try again, typing a bit faster.
-3. Switch **Developer mode** to **On**, and enter your computer's IP address
-   (`./scripts/setup.sh` prints it).
-4. Choose **OK**, then restart the TV: hold the **Power** button until it turns off and back on.
+On macOS and Linux, rerun setup after turning on Developer Mode if prompted.
+Running deploy again installs in place. The `--no-run` option installs without
+launching and `--build-only` builds the unsigned widget contents without a TV.
 
-When it's on, the Apps screen shows **Develop mode** at the top.
-</details>
+### Developer Mode and Samsung TV certificates
+
+1. On the TV, press **Home**, open **Apps**, and enter **12345**. Use the remote's
+   on-screen number pad if needed.
+2. Turn **Developer Mode** on and enter the **computer's** local IPv4 address.
+   Select **OK** and restart the TV by holding the Power button until it restarts.
+   Look for **Develop mode** at the top of Apps.
+3. With the TV connected in Tizen Studio's **Device Manager**, open **Tools →
+   Certificate Manager**. Create a **Samsung → TV** profile and sign in to Samsung
+   if prompted.
+4. Create an author certificate for a first install or import the original author
+   certificate for an update. Create a Samsung distributor certificate and add
+   the connected TV's **DUID** from Device Manager. Save the profile and back up the
+   author certificate securely.
+5. In Device Manager use **Permit to install applications** for this TV if the
+   option is available. Select the profile in the installer, or set
+   `TIZEN_SIGN_PROFILE` in `.env` on macOS and Linux.
+
+Follow [Samsung's certificate guide](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html)
+for account or DUID registration. On the TV, sign in by scanning the QR code or
+entering the code at [plex.tv/link](https://plex.tv/link).
 
 ### Opening it later
 
@@ -93,12 +137,28 @@ choose **Add to Home**.
 
 | Problem | Fix |
 | --- | --- |
-| Typing 12345 does nothing | Make sure you're on the **Apps** screen. Use the on-screen keypad (**123** button) if your remote has no number keys, and type quickly. |
-| Setup says "No Samsung TV found" | Turn the TV on and make sure it's on the same network (Wi-Fi or Ethernet) as your computer. |
-| Setup says Developer Mode points at another IP | Re-enter your computer's IP in the Developer Mode popup, then restart the TV. |
-| "Can't reach the TV" when deploying | Restart the TV, then run `./scripts/setup.sh` again. Your computer's IP may have changed. |
-| The app disappeared | TV firmware updates can remove sideloaded apps. Run `./scripts/deploy.sh` again. |
-| The sign-in code expired | Press **OK** on the sign-in screen for a new code. |
+| Typing 12345 does nothing | Open **Apps** first and use the remote's number pad. |
+| TV discovery finds nothing | Check that TV and PC are on the same network and enter the TV IP manually. |
+| SDB cannot connect | Check the Developer Mode PC address, restart the TV and verify that VPN, guest Wi-Fi isolation or firewall settings allow the connection. Check TCP 26101 from Windows Diagnostics. |
+| Signing or installation fails | Check Web CLI, both Samsung extensions, the Samsung distributor certificate's TV DUID, and **Permit to install applications**. For updates, use the original author certificate. |
+| No certificate profiles appear | Run `tizen security-profiles list` with the CLI from the SDK folder printed by First-Time Setup. The Windows installer reads both the `Name` list and the `[Profile Name] [Active]` table. If VS Code shows a Samsung TV profile and that CLI does not, see the profile path setup below. |
+
+If you created your Samsung TV profile in the VS Code Tizen extension, the
+Tizen Studio CLI used by the Windows installer may read a different profile
+file. If the CLI already lists your profile, continue with First-Time Setup.
+Otherwise, use the actual path to the extension's `profiles.xml` file and the
+CLI from the SDK selected by the installer. In Windows Command Prompt, run:
+
+```cmd
+"C:\tizen-studio\tools\ide\bin\tizen.bat" cli-config -g "default.profiles.path=C:\path\to\profiles.xml"
+"C:\tizen-studio\tools\ide\bin\tizen.bat" security-profiles list
+```
+
+Once the CLI lists your Samsung TV profile, rerun First-Time Setup and select it.
+| The app disappeared | TV firmware updates can remove sideloaded apps. Install it again from the same package identity. |
+| Sign-in code expired or plex.tv is unavailable | Press **OK** for a fresh code. Check that the TV can reach the internet and its date and time are correct. |
+| Playback fails | Check Plex Media Server's dashboard for a failed conversion and whether transcoding is enabled and supported by the server. |
+
 
 ## Using it
 
@@ -171,18 +231,20 @@ The UI also runs in desktop Chrome: `./scripts/deploy.sh --build-only`, then ser
 <summary><b>How the code is laid out</b></summary>
 
 ```
-app/            the whole TV app; deploy.sh copies it to build/app and packages it
+app/            TV web application source
   js/screens/   home, library, detail, player, search, settings, login
   js/ui/        rows, grids, tiles, image loader, backdrop, perf overlay
   js/plex/      plex.tv sign-in and Plex Media Server API
   js/platform/  Tizen keys and device info, AVPlay / <video> player
-scripts/        setup.sh (one-time) and deploy.sh (build + install)
+scripts/        shared build and platform-specific setup/deployment
 tools/          dev server, TV eval, network remote
 ```
 
-There's no bundler. The TV's browser (Chromium 69+ on Tizen 5.5+) runs ES modules
-natively, and `deploy.sh` adds `<link rel="modulepreload">` tags so every module loads
-in parallel (about 0.9 s cold start, versus 0.8 s for a minified bundle).
+The shared build creates one minified classic script targeting Chromium 63.
+esbuild is a build-time dependency. Release packages contain no development
+remote code. A small classic startup script reports bundle errors before the UI
+loads. The app retains compositor transforms, virtualized rows and grids, server-
+resized artwork and the Samsung AVPlay hardware playback path.
 </details>
 
 <details>
@@ -206,9 +268,31 @@ measurable difference.
   `/video/:/transcode/universal/decision` was called for the same session first.
 - `X-Plex-Platform=Tizen` selects the server's built-in profile for the official app,
   which rejects these transcode requests, so SamSUCKS identifies itself as `Samsung`.
-- Samsung TVs from 2018 on can't decode DTS. For those files Plex copies the video
-  and converts only the audio, to AC3 5.1.
+- When a TV cannot handle the audio or the container, Plex can copy H.264 or
+  HEVC video and convert the audio. Unsupported video such as AV1 on a 2019 TV
+  uses an H.264/AAC transcode. The app tries full transcoding if remuxed playback fails.
 </details>
+
+## Validation
+
+Run `npm ci` and `npm test`. The suite builds release and development widgets,
+checks classic-script syntax against ES2017, and exercises startup diagnostics,
+Plex request timeouts and codec decisions. To run the additional browser smoke test, build the app and
+run `CHROMIUM63=/path/to/chrome node tests/chromium63-smoke.mjs`. It uses Chromium
+63 with simulated Plex and Samsung API responses to check QR sign-in, server
+discovery, library rendering, remote playback, seeking, and progress.
+CI runs the syntax and unit checks on Windows, macOS
+and Linux. The Windows job uses Windows PowerShell and a simulated SDK to check
+the launcher, both certificate profile list formats, custom paths, updates and
+installation failure handling. The macOS and
+Linux jobs run equivalent shell deployment checks.
+
+On a physical 2019 Samsung TV, verify a first install and in-place update,
+Plex link code and QR sign-in, server selection, library navigation, remote and
+search keyboard input, watch progress, direct playback, DTS audio conversion,
+AV1 transcoding, seeking, and audio and subtitle changes. Repeat a direct-play
+and update check on a newer TV. Real certificate issuance, firmware-specific
+sideloading and hardware decoding require the TV and Samsung SDK.
 
 ## Credits
 

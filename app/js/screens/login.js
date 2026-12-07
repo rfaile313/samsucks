@@ -2,7 +2,7 @@
 // then pick a server.
 import qrcode from '../vendor/qrcode.js';
 import { h, setText } from '../util/dom.js';
-import { createPin, checkPin, authAppUrl, getUser, getServers, connect } from '../plex/auth.js';
+import { createPin, checkPin, linkPinUrl, getUser, getServers, connect } from '../plex/auth.js';
 import { signIn, useServer, session } from '../session.js';
 import * as router from '../router.js';
 import { error, log } from '../util/log.js';
@@ -27,44 +27,64 @@ export function LoginScreen({ onDone }) {
 
   let timer = 0;
   let alive = true;
+  let attempt = 0;
 
   async function start() {
     clearTimeout(timer);
+    const current = ++attempt;
+    const active = () => alive && current === attempt;
     try {
-      setText(status, '');
+      setText(status, 'Requesting a Plex link code…');
+      setText(code, '');
+      qrBox.innerHTML = '';
       const pin = await createPin();
-      if (!alive) return;
+      if (!active()) return;
       setText(code, pin.code);
-      const qr = qrcode(0, 'M');
-      qr.addData(authAppUrl(pin.code));
-      qr.make();
-      qrBox.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
+      setText(status, 'Waiting for Plex sign-in…');
+      try {
+        const qr = qrcode(0, 'M');
+        qr.addData(linkPinUrl(pin.code));
+        qr.make();
+        qrBox.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
+      } catch (e) { error('QR rendering unavailable'); }
       const expires = Date.now() + (pin.expiresIn || 900) * 1000 - 5000;
       const poll = async () => {
-        if (!alive) return;
+        if (!active()) return;
         if (Date.now() > expires) { start(); return; }
         try {
           const token = await checkPin(pin.id);
-          if (token) { await finish(token); return; }
+          if (!active()) return;
+          if (token) {
+            try { await finish(token, active); }
+            catch (e) {
+              if (active()) setText(status, 'Plex sign-in or server connection failed. Press OK to retry.');
+            }
+            return;
+          }
         } catch (e) {
+          if (!active()) return;
           error('pin poll failed', e);
+          setText(status, 'Could not check Plex sign-in. Retrying…');
         }
         timer = setTimeout(poll, 2000);
       };
       timer = setTimeout(poll, 2000);
     } catch (e) {
+      if (!active()) return;
       error('createPin failed', e);
       setText(status, 'Can\'t reach plex.tv. Retrying…');
       timer = setTimeout(start, 4000);
     }
   }
 
-  async function finish(token) {
+  async function finish(token, active) {
     setText(status, 'Signed in. Finding your servers…');
     const user = await getUser(token);
+    if (!active()) return;
     signIn(token, user);
     log('signed in as', session.user.title);
     const servers = await getServers(token);
+    if (!active()) return;
     if (!servers.length) {
       setText(status, 'No Plex Media Servers on this account.');
       return;
@@ -72,6 +92,7 @@ export function LoginScreen({ onDone }) {
     if (servers.length === 1) {
       setText(status, 'Connecting to ' + servers[0].name + '…');
       const uri = await connect(servers[0]);
+      if (!active()) return;
       useServer(servers[0], uri);
       onDone();
       return;
@@ -109,12 +130,15 @@ export function ServerPicker({ servers, onDone }) {
     return b;
   });
   let index = 0;
+  let connecting = false;
+  let active = true;
   const render = () => buttons.forEach((b, i) => b.classList.toggle('focus', i === index));
   render();
 
   return {
     el,
     name: 'picker',
+    destroy() { active = false; },
     onShow() { ambience.restore(); },
     onKey(action) {
       if (action === 'up' || action === 'down') {
@@ -123,9 +147,18 @@ export function ServerPicker({ servers, onDone }) {
         return true;
       }
       if (action === 'enter') {
+        if (connecting) return true;
+        connecting = true;
         const s = servers[index];
         setText(status, 'Connecting to ' + s.name + '…');
-        connect(s).then(uri => { useServer(s, uri); onDone(); }, e => setText(status, e.message));
+        connect(s).then(uri => {
+          if (!active) return;
+          useServer(s, uri);
+          onDone();
+        }, e => {
+          connecting = false;
+          if (active) setText(status, e.message + '. Press OK to retry.');
+        });
         return true;
       }
       return false;

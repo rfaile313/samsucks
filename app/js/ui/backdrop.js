@@ -40,6 +40,7 @@ function paint(canvas, colors) {
     });
     return;
   }
+  if (!canvas._ctx) return;
   const img = canvas._ctx.createImageData(2, 2);
   px.forEach(([r, g, b], i) => { img.data.set([r, g, b, 255], i * 4); });
   canvas._ctx.putImageData(img, 0, 0);

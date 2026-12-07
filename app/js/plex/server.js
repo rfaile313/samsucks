@@ -102,16 +102,19 @@ export class Server {
 
   // HLS URL for content the TV can't direct play. Video is passed through when
   // possible; only the audio (e.g. DTS) or container gets converted.
-  transcodeUrl(item, { session, offsetMs = 0, mediaIndex = 0, maxBitrate = 40000, resolution = '3840x2160', audioStreamID, subtitleStreamID } = {}) {
+  transcodeUrl(item, { session, offsetMs = 0, mediaIndex = 0, maxBitrate = 40000, resolution = '3840x2160', directStream = true, subtitleStreamID } = {}) {
+    const video = directStream ? 'h264,hevc' : 'h264';
+    const audio = directStream ? 'aac,ac3,eac3' : 'aac';
     const extra = [
-      'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264,hevc&audioCodec=aac,ac3,eac3)',
+      'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=' +
+        video + '&audioCodec=' + audio + ')',
       'add-direct-play-profile(type=videoProfile&container=mp4,mkv&videoCodec=h264,hevc&audioCodec=aac,ac3,eac3)',
     ].join('+');
     return withQuery(this.uri + '/video/:/transcode/universal/start.m3u8', Object.assign({}, identity(), {
       path: '/library/metadata/' + item.ratingKey,
       mediaIndex, partIndex: 0,
       protocol: 'hls', fastSeek: 1,
-      directPlay: 0, directStream: 1, directStreamAudio: 1,
+      directPlay: 0, directStream: directStream ? 1 : 0, directStreamAudio: directStream ? 1 : 0,
       offset: Math.floor(offsetMs / 1000),
       videoQuality: 100, videoResolution: resolution, maxVideoBitrate: maxBitrate,
       subtitles: subtitleStreamID ? 'burn' : 'none', subtitleSize: 100,
@@ -127,7 +130,7 @@ export class Server {
     return request(this.uri + '/library/parts/' + partId, {
       method: 'PUT', token: this.token,
       params: { audioStreamID, subtitleStreamID, allParts: 1 },
-    }).catch(() => {});
+    });
   }
 
   stopTranscode(session) {

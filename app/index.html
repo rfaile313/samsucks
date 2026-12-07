@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=1920, height=1080">
 <title>SamSUCKS</title>
 <link rel="stylesheet" href="css/app.css">
-<script src="$WEBAPIS/webapis/webapis.js"></script>
+<script defer id="samsung-api" src="$WEBAPIS/webapis/webapis.js"></script>
 </head>
 <body>
 <div id="app"></div>
-<div id="splash"><img src="img/splash.png" alt=""></div>
-<script type="module" src="js/main.js"></script>
+<div id="splash"><img src="img/splash.png" alt=""><p id="startup-status" role="status"></p></div>
+<script src="startup.js"></script>
+<script defer id="app-bundle" src="samsucks.js"></script>
 </body>
 </html>
