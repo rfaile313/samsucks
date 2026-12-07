@@ -32,6 +32,17 @@ public class FakeSdb {
     @'
 @echo off
 if "%1"=="security-profiles" (
+  if "%2"=="list" if "%3"=="-n" (
+    if "%~4"=="Generic SDK" echo distributor1 path: C:\sdk\tizen-distributor-signer.p12
+    exit /b 0
+  )
+  if "%SAM_TEST_PROFILE_TABLE%"=="yes" (
+    echo Loaded in 'C:\tizen-studio-data\profile\profiles.xml'.
+    echo [Profile Name]      [Active]
+    echo TV Profile          O
+    echo Generic SDK         X
+    exit /b 0
+  )
   echo Loaded profiles
   echo =================
   echo Name
@@ -72,6 +83,9 @@ exit /b 2
         throw ('Expected a rejected Windows install with no launch. Exit {0}. Output: {1}' -f $LASTEXITCODE, ($result -join ' '))
     }
     $env:SAM_TEST_FAIL = ''
+    $env:SAM_TEST_PROFILE_TABLE = 'yes'
+    $listedProfiles = @(Get-SamProfiles (Find-SamSdk $sdk))
+    if (($listedProfiles -join ',') -ne 'TV Profile') { throw 'Profile table parsing or Samsung distributor filtering failed.' }
     $result = & $ps -NoProfile -ExecutionPolicy Bypass -File $deploy -Action Update -TvIP 192.0.2.20 -SdkPath $sdk -Profile 'TV Profile'
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $env:SAM_TEST_LAUNCH)) { throw ($result | Out-String) }
     $menu = & cmd.exe /d /c ('echo 7|call "{0}"' -f (Join-Path $root 'install-windows.bat'))
@@ -80,6 +94,7 @@ exit /b 2
     }
     Write-Host 'Windows deployment and batch menu tests passed.'
 } finally {
+    $env:SAM_TEST_PROFILE_TABLE = ''
     if ($configPath -and (Test-Path -LiteralPath $configPath) -and (Get-Content -Raw -LiteralPath $configPath).Contains('192.0.2.20')) {
         Remove-Item -LiteralPath $configPath
     }

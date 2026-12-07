@@ -141,7 +141,20 @@ choose **Add to Home**.
 | TV discovery finds nothing | Check that TV and PC are on the same network and enter the TV IP manually. |
 | SDB cannot connect | Check the Developer Mode PC address, restart the TV and verify that VPN, guest Wi-Fi isolation or firewall settings allow the connection. Check TCP 26101 from Windows Diagnostics. |
 | Signing or installation fails | Check Web CLI, both Samsung extensions, the Samsung distributor certificate's TV DUID, and **Permit to install applications**. For updates, use the original author certificate. |
-| No certificate profiles appear | Save the profile in Certificate Manager and verify it appears in `tizen security-profiles list`. With a custom SDK data folder, check the CLI's `profiles.path` setting. |
+| No certificate profiles appear | Run `tizen security-profiles list` with the CLI from the SDK folder printed by First-Time Setup. The Windows installer reads both the `Name` list and the `[Profile Name] [Active]` table. If VS Code shows a Samsung TV profile and that CLI does not, see the profile path setup below. |
+
+If you created your Samsung TV profile in the VS Code Tizen extension, the
+Tizen Studio CLI used by the Windows installer may read a different profile
+file. If the CLI already lists your profile, continue with First-Time Setup.
+Otherwise, use the actual path to the extension's `profiles.xml` file and the
+CLI from the SDK selected by the installer. In Windows Command Prompt, run:
+
+```cmd
+"C:\tizen-studio\tools\ide\bin\tizen.bat" cli-config -g "default.profiles.path=C:\path\to\profiles.xml"
+"C:\tizen-studio\tools\ide\bin\tizen.bat" security-profiles list
+```
+
+Once the CLI lists your Samsung TV profile, rerun First-Time Setup and select it.
 | The app disappeared | TV firmware updates can remove sideloaded apps. Install it again from the same package identity. |
 | Sign-in code expired or plex.tv is unavailable | Press **OK** for a fresh code. Check that the TV can reach the internet and its date and time are correct. |
 | Playback fails | Check Plex Media Server's dashboard for a failed conversion and whether transcoding is enabled and supported by the server. |
@@ -270,7 +283,8 @@ run `CHROMIUM63=/path/to/chrome node tests/chromium63-smoke.mjs`. It uses Chromi
 discovery, library rendering, remote playback, seeking, and progress.
 CI runs the syntax and unit checks on Windows, macOS
 and Linux. The Windows job uses Windows PowerShell and a simulated SDK to check
-the launcher, custom paths, update and install failure handling. The macOS and
+the launcher, both certificate profile list formats, custom paths, updates and
+installation failure handling. The macOS and
 Linux jobs run equivalent shell deployment checks.
 
 On a physical 2019 Samsung TV, verify a first install and in-place update,

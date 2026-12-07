@@ -223,10 +223,16 @@ function Get-SamProfiles($Sdk) {
     $result = Invoke-SamTool $Sdk.Cli @('security-profiles', 'list')
     if ($result.ExitCode -ne 0) { return }
     $ready = $false
+    $hasActiveColumn = $false
     foreach ($line in ($result.Text -split '\r?\n')) {
-        if (-not $ready -and $line.Trim() -match '^Name(?:\s+.*)?$') { $ready = $true; continue }
-        if ($ready -and $line.Trim() -and $line -notmatch '^\s*[=-]+\s*$|^\s*Loaded|no (?:security |certificate )?profiles?|^\s*(?:warning|error)[: ]') {
+        if (-not $ready) {
+            $hasActiveColumn = $line -match '^\s*\[Profile Name\]\s+\[Active\]\s*$'
+            $ready = $hasActiveColumn -or $line.Trim() -match '^Name(?:\s+.*)?$'
+            continue
+        }
+        if ($line.Trim() -and $line -notmatch '^\s*[=-]+\s*$|^\s*Loaded|no (?:security |certificate )?profiles?|^\s*(?:warning|error)[: ]') {
             $name = $line.Trim()
+            if ($hasActiveColumn) { $name = $name -replace '\s{2,}[OX]\s*$', '' }
             $details = Invoke-SamTool $Sdk.Cli @('security-profiles', 'list', '-n', $name)
             # The generic SDK distributor signs for emulators/reference devices only.
             if ($details.Text -notmatch '(?im)^\s*distributor1 path:.*[\\/]tizen-distributor-signer\.p12\s*$') { $name }
