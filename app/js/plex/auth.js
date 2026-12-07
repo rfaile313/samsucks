@@ -72,7 +72,7 @@ export async function connect(resource) {
       log('connected to', resource.name, 'via', hit.uri, hit.ms + 'ms');
       return hit.uri;
     } catch (e) {
-      warn('connection tier failed', tier.join(', '));
+      warn('Plex connection tier unavailable');
     }
   }
   throw new Error('Could not reach ' + resource.name);

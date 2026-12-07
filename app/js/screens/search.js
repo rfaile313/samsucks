@@ -42,6 +42,7 @@ export function SearchScreen() {
       setRows(hubs);
       setText(status, hubs.length ? '' : 'Nothing found for “' + q + '”');
     } catch (e) {
+      if (gen !== generation) return;
       error('search failed', e);
       setText(status, 'Search failed');
     }
@@ -83,6 +84,7 @@ export function SearchScreen() {
     timer = setTimeout(() => run(input.value.trim()), 350);
   });
   input.addEventListener('keydown', e => {
+    if (e.isComposing) return;
     if (e.keyCode === IME_DONE || e.keyCode === 13) {
       input.blur();
       run(input.value.trim());

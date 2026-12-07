@@ -1,5 +1,5 @@
-// Build settings. `scripts/deploy.sh --dev` rewrites this file in build/app only.
-export const DEV = false;
-export const DEV_HOST = '';      // host:port of tools/devserver.mjs
-export const DEV_PLEX_URL = '';  // dev only: skip sign-in and use this server directly
-export const VERSION = '0.1.0';
+// Values supplied by the shared widget build.
+export const DEV = __SS_DEV__;
+export const DEV_HOST = __SS_DEV_HOST__;
+export const DEV_PLEX_URL = __SS_DEV_PLEX_URL__;
+export const VERSION = __SS_VERSION__;

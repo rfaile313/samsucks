@@ -10,6 +10,8 @@ function avplayBackend(container, listener) {
   obj.className = 'av-object';
   container.appendChild(obj);
   let opened = false;
+  let generation = 0;
+  let pendingError = null;
 
   const api = {
     open(url, { uhd = false } = {}) {
@@ -17,29 +19,45 @@ function avplayBackend(container, listener) {
       av.open(url);
       opened = true;
       av.setDisplayRect(0, 0, 1920, 1080);
-      av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+      try { av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX'); } catch (e) {}
       if (uhd) {
         try { av.setStreamingProperty('SET_MODE_4K', 'TRUE'); } catch (e) { /* not a UHD panel */ }
       }
+      const current = generation;
+      const active = callback => (...args) => { if (opened && current === generation) callback(...args); };
       av.setListener({
-        onbufferingstart: () => listener.onBuffering(true),
+        onbufferingstart: active(() => listener.onBuffering(true)),
         onbufferingprogress: () => {},
-        onbufferingcomplete: () => listener.onBuffering(false),
-        oncurrentplaytime: ms => listener.onTime(ms),
-        onstreamcompleted: () => listener.onEnd(),
-        onerror: e => listener.onError(String(e)),
+        onbufferingcomplete: active(() => listener.onBuffering(false)),
+        oncurrentplaytime: active(ms => listener.onTime(ms)),
+        onstreamcompleted: active(() => listener.onEnd()),
+        onerror: active(() => {
+          if (pendingError) pendingError(new Error('AVPlay could not prepare the stream'));
+          else listener.onError('AVPlay could not play the stream');
+        }),
         onevent: () => {},
-        onsubtitlechange: (duration, text) => listener.onSubtitle(text, Number(duration)),
+        onsubtitlechange: active((duration, text) => listener.onSubtitle(text, Number(duration))),
         ondrmevent: () => {},
       });
     },
     prepare() {
-      return new Promise((resolve, reject) => av.prepareAsync(resolve, e => reject(new Error(String(e && e.name || e)))));
+      return new Promise((resolve, reject) => {
+        const finish = error => {
+          if (pendingError !== finish) return;
+          pendingError = null;
+          if (error) reject(error);
+          else resolve();
+        };
+        pendingError = finish;
+        try {
+          av.prepareAsync(() => finish(), () => finish(new Error('AVPlay could not prepare the stream')));
+        } catch (e) { finish(e); }
+      });
     },
     play() { av.play(); },
     pause() { av.pause(); },
     seek(ms) {
-      return new Promise((resolve, reject) => av.seekTo(Math.max(0, Math.floor(ms)), resolve, e => reject(new Error(String(e && e.name || e)))));
+      return new Promise((resolve, reject) => av.seekTo(Math.max(1, Math.floor(ms)), resolve, () => reject(new Error('AVPlay could not seek'))));
     },
     time() {
       try { return av.getCurrentTime(); } catch (e) { return 0; }
@@ -71,6 +89,8 @@ function avplayBackend(container, listener) {
     close() {
       if (!opened) return;
       opened = false;
+      generation++;
+      if (pendingError) pendingError(new Error('Playback was closed'));
       try { av.stop(); } catch (e) {}
       try { av.close(); } catch (e) {}
     },
@@ -90,17 +110,26 @@ function videoBackend(container, listener) {
   v.addEventListener('waiting', () => listener.onBuffering(true));
   v.addEventListener('playing', () => listener.onBuffering(false));
   v.addEventListener('ended', () => listener.onEnd());
-  v.addEventListener('error', () => listener.onError('video error ' + (v.error && v.error.code)));
+  v.addEventListener('error', () => { if (!preparing && v.getAttribute('src')) listener.onError('Browser video error'); });
+  let preparing = false;
   return {
     open(url) { v.src = url; },
     prepare() {
       return new Promise((resolve, reject) => {
-        v.addEventListener('loadedmetadata', resolve, { once: true });
-        v.addEventListener('error', () => reject(new Error('load failed')), { once: true });
+        preparing = true;
+        const cleanup = () => {
+          preparing = false;
+          v.removeEventListener('loadedmetadata', loaded);
+          v.removeEventListener('error', failed);
+        };
+        const loaded = () => { cleanup(); resolve(); };
+        const failed = () => { cleanup(); reject(new Error('Browser video could not load')); };
+        v.addEventListener('loadedmetadata', loaded);
+        v.addEventListener('error', failed);
         v.load();
       });
     },
-    play() { v.play(); },
+    play() { return v.play(); },
     pause() { v.pause(); },
     seek(ms) { v.currentTime = ms / 1000; return Promise.resolve(); },
     time() { return v.currentTime * 1000; },

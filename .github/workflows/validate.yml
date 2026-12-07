@@ -1,0 +1,36 @@
+name: Validate SamSUCKS
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: SamSUCKS source
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: SamSUCKS source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bash -n scripts/setup.sh
+          bash -n scripts/deploy.sh
+          bash tests/deploy-shell.sh
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/windows.ps1

@@ -67,6 +67,7 @@ export function HomeScreen() {
   rowsClip.style.top = ROWS_TOP + 'px';
   const track = h('div', 'rows-track', rowsClip);
   const empty = h('div', 'home-empty', el);
+  setText(empty, 'Loading Plex libraries…');
 
   let rows = [];
   let offsets = [];
@@ -76,6 +77,8 @@ export function HomeScreen() {
   let navIndex = 0;
   let navScroll = 0;
   let loadedAt = 0;
+  let loading = false;
+  let alive = true;
   let heroTimer = 0;
   let artTimer = 0;
   let reportedPaint = false;
@@ -198,17 +201,20 @@ export function HomeScreen() {
   }
 
   async function load() {
+    if (loading) return;
+    loading = true;
     const server = session.server;
     loadedAt = Date.now();
     try {
       const [sections, hubs] = await Promise.all([server.sections(), server.hubs()]);
+      if (!alive) return;
       buildNav(sections);
       setHubs(hubs);
       store.set('homeCache', { server: server.id, sections, hubs: hubs.map(slimHub) });
     } catch (e) {
       error('home load failed', e);
-      if (!rows.length) setText(empty, 'Couldn\'t load from ' + server.name + '. Press OK to retry.');
-    }
+      if (alive && !rows.length) setText(empty, 'Couldn\'t load from ' + server.name + '. Press OK to retry.');
+    } finally { loading = false; }
   }
 
   const cached = store.get('homeCache');
@@ -231,6 +237,7 @@ export function HomeScreen() {
   return {
     el,
     name: 'home',
+    destroy() { alive = false; clearTimeout(heroTimer); clearTimeout(artTimer); },
     onShow() {
       ambience.restore();
       renderNav(); // widths can't be measured while the screen was hidden

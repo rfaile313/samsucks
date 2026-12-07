@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# One-time setup: installs Samsung's command-line tools, finds your TV, creates a
-# signing certificate and writes .env. Safe to run again; finished steps are skipped.
+# One-time setup: installs Samsung's command-line tools, finds your TV, selects a
+# Samsung TV signing profile and writes .env. Safe to run again.
 #   ./scripts/setup.sh
 set -euo pipefail
+
+command -v node >/dev/null && node -e 'if (+process.versions.node.split(".")[0] < 20) process.exit(1)' ||
+  { echo "Install Node.js 20 or newer from https://nodejs.org/." >&2; exit 1; }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENV="$ROOT/.env"
@@ -12,10 +15,11 @@ bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 fail() { printf '\n  \033[31m✗ %s\033[0m\n\n' "$*" >&2; exit 1; }
 
-get_env() { [ -f "$ENV" ] && sed -n "s/^$1=//p" "$ENV" | tail -1 || true; }
 set_env() {
-  if grep -q "^$1=" "$ENV"; then KEY="$1" VAL="$2" perl -pi -e 's/^\Q$ENV{KEY}\E=.*/$ENV{KEY}=$ENV{VAL}/' "$ENV"
-  else printf '%s=%s\n' "$1" "$2" >> "$ENV"; fi
+  local quoted
+  printf -v quoted '%q' "$2"
+  if grep -q "^$1=" "$ENV"; then KEY="$1" VAL="$quoted" perl -pi -e 's/^\Q$ENV{KEY}\E=.*/$ENV{KEY}=$ENV{VAL}/' "$ENV"
+  else printf '%s=%s\n' "$1" "$quoted" >> "$ENV"; fi
 }
 
 # --- 1. Tizen command-line tools ----------------------------------------------
@@ -23,10 +27,11 @@ bold "1/4  Samsung Tizen tools"
 case "$(uname -s)" in
   Darwin) INSTALLER="web-cli_Tizen_Studio_${TIZEN_VERSION}_macos-64.bin" ;;
   Linux) INSTALLER="web-cli_Tizen_Studio_${TIZEN_VERSION}_ubuntu-64.bin" ;;
-  *) fail "Only macOS and Linux are supported (on Windows, use WSL)." ;;
+  *) fail "On Windows, run install-windows.bat." ;;
 esac
 [ -f "$ENV" ] || cp "$ROOT/.env.example" "$ENV"
-TIZEN_STUDIO="$(get_env TIZEN_STUDIO)"; TIZEN_STUDIO="${TIZEN_STUDIO/\$HOME/$HOME}"; TIZEN_STUDIO="${TIZEN_STUDIO:-$HOME/tizen-studio}"
+source "$ENV"
+TIZEN_STUDIO="${TIZEN_STUDIO:-$HOME/tizen-studio}"
 TIZEN="$TIZEN_STUDIO/tools/ide/bin/tizen"
 SDB="$TIZEN_STUDIO/tools/sdb"
 PM="$TIZEN_STUDIO/package-manager/package-manager-cli.bin"
@@ -67,7 +72,7 @@ ok "this computer is $MY_IP"
 tv_info() { curl -s -m 2 "http://$1:8001/api/v2/" 2>/dev/null || true; }
 field() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" <<<"$2" | head -1; }
 
-TV_IP="$(get_env TV_IP)"
+TV_IP="${TV_IP:-}"
 INFO=""
 [ -n "$TV_IP" ] && INFO=$(tv_info "$TV_IP")
 if [ -z "$INFO" ]; then
@@ -79,16 +84,22 @@ if [ -z "$INFO" ]; then
   done
   wait
   for f in "$TMP"/*; do [ -e "$f" ] && FOUND+=("$(basename "$f")"); done
-  [ ${#FOUND[@]} -gt 0 ] || { rm -rf "$TMP"; fail "No Samsung TV found on your network. Is it on, and on the same network as this computer?"; }
+  if [ ${#FOUND[@]} -eq 0 ]; then
+    read -rp "  No TV discovered. Enter the TV's IPv4 address: " TV_IP
+    [[ "$TV_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { rm -rf "$TMP"; fail "Enter a valid TV IPv4 address."; }
+  fi
   if [ ${#FOUND[@]} -eq 1 ]; then
     TV_IP="${FOUND[0]}"
-  else
+  elif [ ${#FOUND[@]} -gt 1 ]; then
     echo "  Found ${#FOUND[@]} TVs:"
     for n in "${!FOUND[@]}"; do echo "    $((n + 1))) ${FOUND[$n]}  $(field name "$(cat "$TMP/${FOUND[$n]}")")"; done
     read -rp "  Which one? [1] " PICK
-    TV_IP="${FOUND[$(( ${PICK:-1} - 1 ))]}"
+    PICK="${PICK:-1}"
+    [[ "$PICK" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$PICK" -le "${#FOUND[@]}" ] ||
+      { rm -rf "$TMP"; fail "Choose a listed TV number."; }
+    TV_IP="${FOUND[$((PICK - 1))]}"
   fi
-  INFO=$(cat "$TMP/$TV_IP")
+  INFO=$(tv_info "$TV_IP")
   rm -rf "$TMP"
 fi
 TV_NAME=$(field name "$INFO"); TV_MODEL=$(field modelName "$INFO")
@@ -97,7 +108,7 @@ set_env TV_IP "$TV_IP"
 set_env TV_MODEL "$TV_MODEL"
 
 DEV_MODE=$(field developerMode "$INFO"); DEV_IP=$(field developerIP "$INFO")
-if [ "$DEV_MODE" != 1 ] || [ "$DEV_IP" != "$MY_IP" ]; then
+if [ "$DEV_MODE" = 0 ] || { [ -n "$DEV_IP" ] && [ "$DEV_IP" != "$MY_IP" ]; }; then
   if [ "$DEV_MODE" = 1 ]; then echo "  Developer Mode is on, but it points at $DEV_IP instead of this computer."
   else echo "  Developer Mode is off."; fi
   cat <<EOF
@@ -114,28 +125,32 @@ if [ "$DEV_MODE" != 1 ] || [ "$DEV_IP" != "$MY_IP" ]; then
 EOF
   exit 1
 fi
-ok "Developer Mode is on and points at this computer"
+[ "$DEV_MODE" != 1 ] || ok "Developer Mode is on"
 
-# --- 3. Signing certificate -----------------------------------------------------
-bold "3/4  Signing certificate"
-PROFILE="$(get_env TIZEN_SIGN_PROFILE)"; PROFILE="${PROFILE:-samsucks}"
-set_env TIZEN_SIGN_PROFILE "$PROFILE"
-if "$TIZEN" security-profiles list 2>/dev/null | grep -q "^$PROFILE "; then
-  ok "profile '$PROFILE' already exists"
-else
-  PW="$(get_env TIZEN_CERT_PASSWORD)"
-  [ -n "$PW" ] || PW=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 24)
-  set_env TIZEN_CERT_PASSWORD "$PW"
-  "$TIZEN" certificate -a "$PROFILE" -p "$PW" -f "$PROFILE" >/dev/null
-  "$TIZEN" security-profiles add -n "$PROFILE" -a "$HOME/tizen-studio-data/keystore/author/$PROFILE.p12" -p "$PW" >/dev/null
-  ok "created profile '$PROFILE' (password saved in .env)"
-fi
-"$TIZEN" cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml" >/dev/null
-
-# --- 4. Connect -------------------------------------------------------------------
-bold "4/4  Connecting to the TV"
-"$SDB" connect "$TV_IP:26101" >/dev/null 2>&1 || true
-"$SDB" devices | grep -q "^$TV_IP:26101" || fail "The TV didn't accept the connection. Restart the TV and run this again."
+# --- 3. Connect --------------------------------------------------------------
+TARGET="$TV_IP:${TV_SDB_PORT:-26101}"
+bold "3/4  Connecting to the TV"
+"$SDB" connect "$TARGET" >/dev/null 2>&1 || true
+"$SDB" devices | awk -v target="$TARGET" '$1 == target && $2 == "device" { found = 1 } END { exit !found }' ||
+  fail "SDB could not connect. In Home > Apps enter 12345, set Developer Mode to $MY_IP, then restart the TV."
 ok "connected"
 
-printf '\n\033[1mAll set.\033[0m Install SamSUCKS on your TV with:\n\n    ./scripts/deploy.sh\n\n'
+# --- 4. Signing certificate ---------------------------------------------------
+bold "4/4  Samsung signing certificate"
+PROFILE="${TIZEN_SIGN_PROFILE:-samsucks}"
+if ! "$TIZEN" security-profiles list 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -Fx "$PROFILE" >/dev/null; then
+  cat <<'GUIDE'
+  In Tizen Studio open Tools > Certificate Manager and create a Samsung > TV profile.
+  Sign in to Samsung, import the original author certificate for an update (or create
+  one for a fresh install), and include the connected TV DUID in the distributor
+  certificate. Use Permit to install applications in Device Manager if available.
+  See https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html
+GUIDE
+  read -rp "  Enter the saved Samsung TV certificate profile name [$PROFILE]: " PICK
+  PROFILE="${PICK:-$PROFILE}"
+  "$TIZEN" security-profiles list 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -Fx "$PROFILE" >/dev/null ||
+    fail "The CLI cannot see that profile. Check the Tizen Studio profile configuration."
+fi
+set_env TIZEN_SIGN_PROFILE "$PROFILE"
+ok "signing profile ready"
+printf '\nInstall SamSUCKS on your TV with:\n\n    ./scripts/deploy.sh\n\n'
