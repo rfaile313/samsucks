@@ -61,9 +61,12 @@ function Find-SamSdk($Preferred) {
 function Invoke-SamTool($File, [string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
     $PSNativeCommandUseErrorActionPreference = $false
-    $LASTEXITCODE = -1
-    $output = & $File @Arguments 2>&1
-    return @{ ExitCode = $LASTEXITCODE; Text = ($output | Out-String) }
+    $previousExitCode = $global:LASTEXITCODE
+    $global:LASTEXITCODE = -1
+    try {
+        $output = & $File @Arguments 2>&1
+        return @{ ExitCode = $global:LASTEXITCODE; Text = ($output | Out-String) }
+    } finally { $global:LASTEXITCODE = $previousExitCode }
 }
 
 function Assert-SamResult($Result, $SuccessPattern, $FailureMessage) {

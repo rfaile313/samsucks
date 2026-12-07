@@ -81,6 +81,8 @@ test('Plex request timeouts work without AbortController, and preserve HTTP stat
   };
   try {
     const { request } = await import('../app/js/plex/client.js');
+    const { linkPinUrl } = await import('../app/js/plex/auth.js');
+    assert.equal(linkPinUrl('ABCD'), 'https://plex.tv/link/?pin=ABCD');
     let pending = request('http://192.0.2.1/identity', { timeout: 4000 });
     assert.equal(xhr.timeout, 4000);
     xhr.ontimeout();

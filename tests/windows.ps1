@@ -69,7 +69,7 @@ exit /b 2
     $env:SAM_TEST_FAIL = 'yes'
     $result = & $ps -NoProfile -ExecutionPolicy Bypass -File $deploy -Action Install -TvIP 192.0.2.20 -SdkPath $sdk -Profile 'TV Profile'
     if ($LASTEXITCODE -eq 0 -or (Test-Path $env:SAM_TEST_LAUNCH) -or ($result -join ' ') -notmatch 'did not confirm installation') {
-        throw 'A failed Windows install was accepted.'
+        throw ('Expected a rejected Windows install with no launch. Exit {0}. Output: {1}' -f $LASTEXITCODE, ($result -join ' '))
     }
     $env:SAM_TEST_FAIL = ''
     $result = & $ps -NoProfile -ExecutionPolicy Bypass -File $deploy -Action Update -TvIP 192.0.2.20 -SdkPath $sdk -Profile 'TV Profile'

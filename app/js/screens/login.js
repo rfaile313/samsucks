@@ -2,7 +2,7 @@
 // then pick a server.
 import qrcode from '../vendor/qrcode.js';
 import { h, setText } from '../util/dom.js';
-import { createPin, checkPin, authAppUrl, getUser, getServers, connect } from '../plex/auth.js';
+import { createPin, checkPin, linkPinUrl, getUser, getServers, connect } from '../plex/auth.js';
 import { signIn, useServer, session } from '../session.js';
 import * as router from '../router.js';
 import { error, log } from '../util/log.js';
@@ -43,7 +43,7 @@ export function LoginScreen({ onDone }) {
       setText(status, 'Waiting for Plex sign-in…');
       try {
         const qr = qrcode(0, 'M');
-        qr.addData(authAppUrl(pin.code));
+        qr.addData(linkPinUrl(pin.code));
         qr.make();
         qrBox.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
       } catch (e) { error('QR rendering unavailable'); }
