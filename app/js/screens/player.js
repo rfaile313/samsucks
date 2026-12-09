@@ -210,6 +210,9 @@ export function PlayerScreen(initial, { offset = null } = {}) {
   let osdTimer = 0;
   let timelineTimer = 0;
   let subTimer = 0;
+  // AVPlay sends a text cue once, at its start, so it must stay up through a pause: it is
+  // hidden by playback time, never wall-clock time.
+  let subEnd = 0;
   let lastText = 0;
   let upnextTimer = 0;
   // 'credits': the card sits over the still-playing credits. 'end': the file is done.
@@ -286,11 +289,16 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     onError(msg) { if (alive && started && !opening && seekLanding == null && !ending) recover(msg); },
     onSubtitle(text, ms) {
       if (textPending) return; // a cue of AVPlay's own pick
-      clearTimeout(subTimer);
       setText(subs, cleanSubtitle(text));
-      if (ms > 0) subTimer = setTimeout(() => setText(subs, ''), ms);
+      subEnd = ms > 0 ? player.time() + ms : 0;
+      armSubHide();
     },
   });
+
+  function armSubHide() {
+    clearTimeout(subTimer);
+    if (subEnd) subTimer = setTimeout(() => setText(subs, ''), Math.max(0, subEnd - player.time()));
+  }
 
   // AVPlay reports stale time until a seek lands.
   const images = createImageSubs(imageCanvas, {
@@ -450,6 +458,7 @@ export function PlayerScreen(initial, { offset = null } = {}) {
     carried = null;
     textPending = false;
     clearTimeout(subTimer);
+    subEnd = 0;
     setText(subs, '');
     errorEl.classList.add('hidden');
     toggleClass(spinner, 'on', true);
@@ -681,8 +690,10 @@ export function PlayerScreen(initial, { offset = null } = {}) {
       setPaused(false);
       showOsd();
       if (stale || !player.play()) { reconnect(); return; }
+      armSubHide();
     } else {
       player.pause();
+      clearTimeout(subTimer);
       setPaused(true);
       showOsd(true);
     }
