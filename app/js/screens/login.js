@@ -32,11 +32,11 @@ export function LoginScreen({ onDone }) {
     clearTimeout(timer);
     try {
       setText(status, '');
-      const pin = await createPin();
+      const [pin, qrPin] = await Promise.all([createPin(), createPin(true)]);
       if (!alive) return;
       setText(code, pin.code);
       const qr = qrcode(0, 'M');
-      qr.addData(authAppUrl(pin.code));
+      qr.addData(authAppUrl(qrPin.code));
       qr.make();
       qrBox.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
       const expires = Date.now() + (pin.expiresIn || 900) * 1000 - 5000;
@@ -44,7 +44,8 @@ export function LoginScreen({ onDone }) {
         if (!alive) return;
         if (Date.now() > expires) { start(); return; }
         try {
-          const token = await checkPin(pin.id);
+          const tokens = await Promise.all([checkPin(pin.id), checkPin(qrPin.id)]);
+          const token = tokens[0] || tokens[1];
           if (token) { await finish(token); return; }
         } catch (e) {
           error('pin poll failed', e);

@@ -4,9 +4,10 @@ import { log, warn } from '../util/log.js';
 
 const TV = 'https://plex.tv/api/v2';
 
-export async function createPin() {
-  // Non-strong PINs are the 4-character codes plex.tv/link accepts.
-  return request(TV + '/pins', { method: 'POST', params: { strong: 'false' } });
+// Non-strong PINs are the 4-character codes plex.tv/link accepts; the
+// app.plex.tv/auth page behind the QR code only accepts strong ones.
+export async function createPin(strong = false) {
+  return request(TV + '/pins', { method: 'POST', params: { strong: strong ? 'true' : 'false' } });
 }
 
 export async function checkPin(id) {
