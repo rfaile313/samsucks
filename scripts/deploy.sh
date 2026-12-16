@@ -60,5 +60,11 @@ mv "$(ls "$ROOT"/build/*.wgt | head -1)" "$WGT"
 DEVICE=$("$SDB" devices | awk -v t="$TARGET" '$1 == t { print $3 }')
 [ -n "$DEVICE" ] || { echo "Can't reach the TV at $TARGET. Is it on, with Developer Mode pointing at this computer?" >&2; exit 1; }
 
-"$TIZEN" install -n "$WGT" -t "$DEVICE" | grep -E 'install completed|Installed|error|fail' || true
+INSTALL_LOG=$("$TIZEN" install -n "$WGT" -t "$DEVICE" 2>&1 || true)
+grep -E 'install completed|Installed|error|fail' <<<"$INSTALL_LOG" || true
+if grep -q 'Check certificate error' <<<"$INSTALL_LOG"; then
+  echo "The TV rejected the signing certificate. Tizen 7+ TVs need a Samsung certificate for this TV:" >&2
+  echo "run ./scripts/setup.sh again to create one." >&2
+  exit 1
+fi
 if [ "$RUN" = 1 ]; then "$TIZEN" run -p "$APP_ID" -t "$DEVICE" | tail -1; fi

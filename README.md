@@ -56,7 +56,10 @@ cd samsucks
 ```
 
 This installs Samsung's command-line tools (about 270 MB), finds your TV on the
-network, and creates a signing certificate. If Developer Mode isn't turned on yet,
+network, and creates a signing certificate. TVs on Tizen 7 or newer (2023 models,
+and older TVs that got the update) only accept a Samsung certificate made for that
+TV, so on those setup opens a browser for you to sign in with a (free) Samsung
+account. If Developer Mode isn't turned on yet,
 it stops and tells you exactly what to do, including your computer's IP address.
 The steps are also below. Run it again afterwards, and it picks up where it left off.
 
@@ -97,6 +100,8 @@ choose **Add to Home**.
 | Setup says "No Samsung TV found" | Turn the TV on and make sure it's on the same network (Wi-Fi or Ethernet) as your computer. |
 | Setup says Developer Mode points at another IP | Re-enter your computer's IP in the Developer Mode popup, then restart the TV. |
 | "Can't reach the TV" when deploying | Restart the TV, then run `./scripts/setup.sh` again. Your computer's IP may have changed. |
+| Deploy fails with "Check certificate error" | The TV is on Tizen 7+ and needs a Samsung certificate. Run `./scripts/setup.sh` again; it creates one (Samsung account sign-in). Also needed after switching to a different TV. |
+| Samsung sign-in on a headless machine | The sign-in redirects to `localhost:4794` on the machine running setup. From your desktop, connect with `ssh -L 4794:localhost:4794 <build-machine>`, then open the printed link in your desktop browser. |
 | The app disappeared | TV firmware updates can remove sideloaded apps. Run `./scripts/deploy.sh` again. |
 | The sign-in code expired | Press **OK** on the sign-in screen for a new code. |
 

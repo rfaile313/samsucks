@@ -116,26 +116,45 @@ EOF
 fi
 ok "Developer Mode is on and points at this computer"
 
-# --- 3. Signing certificate -----------------------------------------------------
-bold "3/4  Signing certificate"
+# --- 3. Connect -------------------------------------------------------------------
+bold "3/4  Connecting to the TV"
+TARGET="$TV_IP:26101"
+"$SDB" connect "$TARGET" >/dev/null 2>&1 || true
+"$SDB" devices | grep -q "^$TARGET" || fail "The TV didn't accept the connection. Restart the TV and run this again."
+TIZEN_OS=$("$SDB" -s "$TARGET" capability 2>/dev/null | sed -n 's/^platform_version:\([0-9]*\).*/\1/p')
+ok "connected (Tizen ${TIZEN_OS:-?})"
+
+# --- 4. Signing certificate -----------------------------------------------------
+# Tizen 7+ only installs apps signed with a Samsung certificate tied to the TV's DUID.
+bold "4/4  Signing certificate"
 PROFILE="$(get_env TIZEN_SIGN_PROFILE)"; PROFILE="${PROFILE:-samsucks}"
 set_env TIZEN_SIGN_PROFILE "$PROFILE"
-if "$TIZEN" security-profiles list 2>/dev/null | grep -q "^$PROFILE "; then
+PW="$(get_env TIZEN_CERT_PASSWORD)"
+[ -n "$PW" ] || PW=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 24)
+SAMSUNG_CERT="$HOME/SamsungCertificate/$PROFILE"
+"$TIZEN" cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml" >/dev/null
+if [ "${TIZEN_OS:-0}" -ge 7 ]; then
+  DUID=$("$SDB" -s "$TARGET" shell 0 getduid 2>/dev/null | tr -d '\r\n ')
+  [ -n "$DUID" ] || fail "Couldn't read the TV's DUID. Restart the TV and run this again."
+  if [ -f "$SAMSUNG_CERT/distributor.p12" ] && [ -f "$SAMSUNG_CERT/.duid" ] && [ "$(cat "$SAMSUNG_CERT/.duid")" = "$DUID" ]; then
+    ok "Samsung certificate for this TV already exists"
+  else
+    command -v python3 >/dev/null || fail "python3 is needed to create a Samsung certificate."
+    echo "  Tizen $TIZEN_OS needs a Samsung certificate for this TV (DUID $DUID)."
+    set_env TIZEN_CERT_PASSWORD "$PW"
+    python3 -I "$ROOT/scripts/samsung-cert.py" "$PROFILE" "$DUID" "$PW" "$TIZEN_STUDIO" || fail "Creating the Samsung certificate failed."
+    echo "$DUID" > "$SAMSUNG_CERT/.duid"
+    "$TIZEN" security-profiles add -f -A -n "$PROFILE" \
+      -a "$SAMSUNG_CERT/author.p12" -p "$PW" -d "$SAMSUNG_CERT/distributor.p12" -dp "$PW" >/dev/null
+    ok "created Samsung profile '$PROFILE' (password saved in .env)"
+  fi
+elif "$TIZEN" security-profiles list 2>/dev/null | grep -q "^$PROFILE "; then
   ok "profile '$PROFILE' already exists"
 else
-  PW="$(get_env TIZEN_CERT_PASSWORD)"
-  [ -n "$PW" ] || PW=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 24)
   set_env TIZEN_CERT_PASSWORD "$PW"
   "$TIZEN" certificate -a "$PROFILE" -p "$PW" -f "$PROFILE" >/dev/null
   "$TIZEN" security-profiles add -n "$PROFILE" -a "$HOME/tizen-studio-data/keystore/author/$PROFILE.p12" -p "$PW" >/dev/null
   ok "created profile '$PROFILE' (password saved in .env)"
 fi
-"$TIZEN" cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml" >/dev/null
-
-# --- 4. Connect -------------------------------------------------------------------
-bold "4/4  Connecting to the TV"
-"$SDB" connect "$TV_IP:26101" >/dev/null 2>&1 || true
-"$SDB" devices | grep -q "^$TV_IP:26101" || fail "The TV didn't accept the connection. Restart the TV and run this again."
-ok "connected"
 
 printf '\n\033[1mAll set.\033[0m Install SamSUCKS on your TV with:\n\n    ./scripts/deploy.sh\n\n'
