@@ -36,10 +36,9 @@ else
   rm -rf "$OUT/js/dev"
   sed -i.bak "s/^export const VERSION = .*/export const VERSION = '$VERSION';/" "$OUT/js/config.js" && rm "$OUT/js/config.js.bak"
 fi
-# Preload every module up front so the TV fetches them in parallel instead of
-# discovering the import graph one level at a time.
-PRELOADS=$(cd "$OUT" && find js -name '*.js' | sort | sed 's|.*|<link rel="modulepreload" href="&">|' | tr '\n' ' ')
-sed -i.bak "s|</head>|$PRELOADS</head>|" "$OUT/index.html" && rm "$OUT/index.html.bak"
+# Bundle the ES modules into one classic script: Tizen 6.0 (2021 TVs) won't load
+# <script type="module"> from an installed app, and one file loads faster anyway.
+python3 "$ROOT/tools/bundle.py" "$OUT" >/dev/null
 echo "built $([ "$DEV" = 1 ] && echo dev || echo release) $VERSION → build/app"
 [ "$INSTALL" = 1 ] || exit 0
 
