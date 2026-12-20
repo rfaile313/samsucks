@@ -71,7 +71,15 @@ export function LoginScreen({ onDone }) {
     }
     if (servers.length === 1) {
       setText(status, 'Connecting to ' + servers[0].name + '…');
-      const uri = await connect(servers[0]);
+      let uri;
+      try {
+        uri = await connect(servers[0]);
+      } catch (e) {
+        error('connect failed', e);
+        setText(status, 'Can\'t reach ' + servers[0].name + ' from this TV. ' +
+          'It may be on another network with Remote Access off. Press OK to try again.');
+        return;
+      }
       useServer(servers[0], uri);
       onDone();
       return;

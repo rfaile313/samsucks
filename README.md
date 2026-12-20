@@ -33,13 +33,14 @@ SamSUCKS is a from-scratch Plex client for Samsung's Tizen TVs, built for speed:
 - **Hardware playback.** It plays files directly through Samsung's video decoder.
   On a real 3,952-item library, 98.7% plays without any transcoding.
 - **Quick to start.** Home appears in under a second, and video starts about a second after you press play.
-- **Tiny.** Plain JavaScript, no framework, no npm, no build step.
+- **Tiny.** Plain JavaScript, no framework, no npm.
 
 ## Install
 
 You need:
-- a Samsung smart TV (tested on a 2022 Q60B; 2020 or newer should work),
-- a Mac or Linux computer on the same network as the TV,
+- a Samsung smart TV (tested on a 2022 Q60B with Tizen 6.5 and a 2021 AU8000 with Tizen 6.0;
+  2020 or newer should work),
+- a Mac or Linux computer with `python3`, on the same network as the TV,
 - a Plex Media Server.
 
 **1. Download SamSUCKS**
@@ -99,6 +100,7 @@ choose **Add to Home**.
 | "Can't reach the TV" when deploying | Restart the TV, then run `./scripts/setup.sh` again. Your computer's IP may have changed. |
 | The app disappeared | TV firmware updates can remove sideloaded apps. Run `./scripts/deploy.sh` again. |
 | The sign-in code expired | Press **OK** on the sign-in screen for a new code. |
+| Sign-in works but it says it can't reach your server | Your server may be telling Plex the wrong address, which is common when it runs in Docker or a VM (the official app finds the server by scanning your network, which TV web apps can't do). In Plex, open **Settings → Network** (show advanced) and add your server's real LAN address under **Custom server access URLs**, e.g. `http://192.168.1.50:32400`. This doesn't need Remote Access. Then sign in again. |
 
 ## Using it
 
@@ -177,12 +179,15 @@ app/            the whole TV app; deploy.sh copies it to build/app and packages 
   js/plex/      plex.tv sign-in and Plex Media Server API
   js/platform/  Tizen keys and device info, AVPlay / <video> player
 scripts/        setup.sh (one-time) and deploy.sh (build + install)
-tools/          dev server, TV eval, network remote
+tools/          bundler, dev server, TV eval, network remote
 ```
 
-There's no bundler. The TV's browser (Chromium 69+ on Tizen 5.5+) runs ES modules
-natively, and `deploy.sh` adds `<link rel="modulepreload">` tags so every module loads
-in parallel (about 0.9 s cold start, versus 0.8 s for a minified bundle).
+The source is plain ES modules with no dependencies. At deploy time,
+`tools/bundle.py` (about 200 lines of Python, no packages) joins them into one classic
+script, `js/bundle.js`: Tizen 6.0 TVs won't load `<script type="module">` from an
+installed app, and a single file also starts slightly faster (about 0.8 s cold start
+versus 0.9 s for separate modules). The bundler only rewrites `import`/`export`
+lines; it understands just the forms the app uses and stops with an error on anything else.
 </details>
 
 <details>
